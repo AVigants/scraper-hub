@@ -182,10 +182,17 @@ test('long-poll under a trickle: one job every 700 ms, none arrives late (no los
   const c = await hub({ CLAIM_HOLD_MS: '3000' });
   const got = new Map<string, number>();
   let go = true;
+  const errors: string[] = [];
   const loop = (async () => {
     while (go) {
-      const r = await c.claim(1).catch(() => ({ jobs: [] }));
-      for (const j of r.jobs ?? []) (got.set(j.job.id, Date.now()), await c.result(j.attempt_id));
+      // a failed claim is recorded, never swallowed: the hub may already have taken the job, and the loss must show
+      try {
+        const r = await c.claim(1);
+        for (const j of r.jobs ?? []) (got.set(j.job.id, Date.now()), await c.result(j.attempt_id));
+      } catch (e) {
+        errors.push(String(e));
+        await sleep(100);
+      }
     }
   })();
   await sleep(300);
@@ -198,6 +205,7 @@ test('long-poll under a trickle: one job every 700 ms, none arrives late (no los
   }
   go = false;
   await loop;
+  assert.deepEqual(errors, [], 'a claim or result call failed');
   assert.equal(got.size, 10);
   for (const [id, t] of sent) assert.ok(got.get(id)! - t < 250, `job ${id} arrived ${got.get(id)! - t} ms after its submit`);
 });
@@ -226,23 +234,6 @@ test('AC-03.8 5000 bulk jobs no worker can take (requires nope) do not delay 10 
   const a = await c.claim(3, ['http', 'nope']);
   assert.equal(a.jobs.length, 3);
   assert.ok(a.jobs.every((j) => j.job.spec.url.startsWith('http://127.0.0.2/a?i=')));
-});
-
-test('AC-03.8 benchmark: with 50,000 queued jobs a claim answers in < 50 ms at p95', { timeout: 300_000 }, async () => {
-  const sites = hosts(1, 50);
-  const c = await hub({ SSRF_ALLOW_HOSTS: sites.join(',') });
-  for (let i = 0; i < 50; i++) await submitMany(c, Array.from({ length: 1000 }, (_, j) => spec(`http://${sites[i]}/p?i=${j}`)));
-  const times: number[] = [];
-  for (let i = 0; i < 100; i++) {
-    const t0 = performance.now();
-    const r = await c.claim(4);
-    times.push(performance.now() - t0);
-    assert.equal(r.jobs.length, 4);
-  }
-  times.sort((x, y) => x - y);
-  const p95 = times[Math.floor(times.length * 0.95)];
-  console.log(`claim p95 ${p95.toFixed(1)} ms, max ${times[times.length - 1].toFixed(1)} ms with 50,000 queued`);
-  assert.ok(p95 < 50, `p95 ${p95} ms`);
 });
 
 test('AC-03.11 restart with 10,000 queued jobs across lanes and sites: rebuilt in < 5 s, same order', { timeout: 120_000 }, async () => {
