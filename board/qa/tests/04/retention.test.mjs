@@ -19,6 +19,7 @@ test('AC-04.9 old rows and extras files go; the cache cannot serve them; queued 
   for (let i = 0; i < 3; i++) old.push((await api.until((await api.submit(spec(`${site.url}/count?k=ret${i}`, { return: ['html', 'headers'] }))).json.id)).id);
   const failed = (await api.until((await api.submit(spec(`${site.url}/status/404?k=ret`))).json.id)).id;
   assert.ok(extras(dir) >= 3, 'extras files exist: ' + extras(dir));
+  const oldFiles = readdirSync(join(dir, 'extras')); // the running job below may add its own file later
   // a queued job nobody can take stays queued; a running job outlives the retention period
   const queued = (await api.submit(spec(`${site.url}/count?k=q`, { requires: ['nope'] }))).json.id;
   const running = (await api.submit(spec(`${site.url}/slow?ms=5000&k=run`))).json.id;
@@ -29,7 +30,8 @@ test('AC-04.9 old rows and extras files go; the cache cannot serve them; queued 
   while (Date.now() < end && !(await gone())) await sleep(250);
   for (const id of [...old, failed]) assert.equal((await api.get(id)).status, 404, id);
   assert.equal(count(dir, "SELECT COUNT(*) c FROM jobs WHERE id IN ('" + [...old, failed].join("','") + "')"), 0);
-  assert.equal(extras(dir), 0, 'extras files deleted');
+  const left = existsSync(join(dir, 'extras')) ? readdirSync(join(dir, 'extras')) : [];
+  assert.deepEqual(oldFiles.filter((f) => left.includes(f)), [], 'extras files of the old jobs deleted');
   assert.equal(count(dir, 'SELECT COUNT(*) c FROM attempts WHERE job_id IN (' + [...old, failed].map((x) => `'${x}'`).join(',') + ')'), 0);
   // the cache can't serve a deleted result: an identical submit scrapes again
   const again = await api.until((await api.submit(spec(`${site.url}/count?k=ret0`, { return: ['html', 'headers'] }))).json.id);

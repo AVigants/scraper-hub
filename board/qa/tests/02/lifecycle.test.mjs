@@ -2,7 +2,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { stack, bspec, sleep, until, alive, exited } from './harness.mjs';
+import { chmodSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { stack, bspec, sleep, until, alive, exited, tmp } from './harness.mjs';
 
 const nothingLeft = (w, label) => {
   const left = [...w.tree(), ...w.xvfb()];
@@ -90,13 +92,36 @@ test('worker_error is re-queued free at most 3 times, then failed (browser kille
   assert.ok(alive(S.worker.pid), 'worker survives');
 });
 
-test('a browser that cannot launch (CHROME_PATH missing) → worker_error for the job, the worker process keeps running', async (t) => {
-  const S = await stack(t, { workerEnv: { CHROME_PATH: '/nonexistent/chromium' } });
-  const r = await S.api.submit(bspec(S.u('/static')));
-  const j = await S.api.until(r.json.id, ['queued', 'failed', 'done', 'cancelled'].filter((x) => x !== 'queued'), 40000).catch(() => null);
-  assert.ok(alive(S.worker.pid), 'worker must survive a launch failure: ' + S.worker.out().slice(0, 300));
-  assert.ok(j, 'job must not stay running behind a dead worker');
-});
+// D1 (r1) and its r2 variants: every way a CHROME_PATH can fail at spawn() must be a worker_error, never a dead worker.
+const badPaths = {
+  missing: () => '/nonexistent/chromium',
+  directory: () => '/usr/bin',
+  'shebang with CRLF line ending (ENOENT at spawn)': () => mkExe('crlf.sh', '#!/bin/sh\r\nexit 1\r\n'),
+  'shebang to a missing interpreter (ENOENT)': () => mkExe('badshebang.sh', '#!/nonexistent/interp\necho hi\n'),
+};
+// these two exit after a successful spawn (handled path, ~25 s per attempt): only with QA_SLOW=1
+const slowPaths = {
+  'not an executable format (ENOEXEC)': () => mkExe('garbage.bin', Buffer.from('\x01\x02not-elf\x00\x00garbage')),
+  'executable but unreadable script (EACCES)': () => mkExe('noread.sh', '#!/bin/sh\nexit 1\n', 0o111),
+};
+function mkExe(name, body, mode = 0o755) {
+  const f = join(tmp(), name);
+  writeFileSync(f, body);
+  chmodSync(f, mode);
+  return f;
+}
+for (const [label, mk, slow] of [...Object.entries(badPaths), ...Object.entries(slowPaths).map(([l, m]) => [l, m, true])]) {
+  test(`a browser that cannot launch (CHROME_PATH ${label}) → worker_error for the job, the worker process keeps running`, { skip: slow && !process.env.QA_SLOW }, async (t) => {
+    const S = await stack(t, { workerEnv: { CHROME_PATH: mk() } });
+    const r = await S.api.submit(bspec(S.u('/static')));
+    const j = await S.api.until(r.json.id, ['failed', 'done', 'cancelled'], slow ? 150000 : 40000).catch(() => null);
+    assert.ok(alive(S.worker.pid), 'worker must survive a launch failure: ' + S.worker.out().slice(0, 300));
+    assert.ok(j, 'job must not stay running behind a dead worker');
+    assert.equal(j.status, 'failed');
+    assert.equal(j.attempts[0].outcome, 'worker_error');
+    assert.ok(alive(S.worker.pid), 'worker still alive after the job failed');
+  });
+}
 
 test('a browser that dies at launch (CHROME_PATH=/bin/false) is a worker_error, retried free, worker keeps running', { skip: !process.env.QA_SLOW }, async (t) => {
   const S = await stack(t, { workerEnv: { CHROME_PATH: '/bin/false' } });
