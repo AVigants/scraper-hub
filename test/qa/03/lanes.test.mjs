@@ -81,6 +81,8 @@ test('AC-03.5 caps: 6th queued/running priority job for one client → 429 prior
     await until(async () => (await C.get(ids[1])).json.status === 'done', 8000);
     for (const id of ids.slice(1)) await C.until(id, ['done']);
     await sleep(300);
+    // AC-06.5: jobs no online worker can run fail at submit; a worker that holds `nope` and is busy (free 0) keeps this one queued
+    await api(hub2.url, mkKey(hub2, 'worker', 'holder')).call('POST', '/v1/worker/claim', { free: 0, labels: ['http', 'nope'], version: 'qa', hold_ms: 0 });
     // all finished: 5 fit again
     for (let i = 0; i < 5; i++) assert.equal((await C.submit(prioJob({ requires: ['nope'] }))).status, 202, 'cap freed after done');
     assert.equal((await C.submit(prioJob({ requires: ['nope'] }))).status, 429);
