@@ -25,11 +25,12 @@ export function descendants(pid: number, procs = allProcs()): Proc[] {
 export const browsersOf = (workerPid: number) => descendants(workerPid).filter((p) => /chrom/.test(p.cmd.split(' ')[0]) && !p.cmd.includes('--type='));
 export const xvfbsOf = (workerPid: number) => descendants(workerPid).filter((p) => /Xvfb/.test(p.cmd.split(' ')[0]));
 
-// A zombie (killed, not yet reaped by its parent) counts as gone.
+// A zombie (killed, not yet reaped by its parent) counts as gone, and so does a process whose command line is empty: its address
+// space is already released, it is only finishing its exit (seen under load: still listed, not Z, long after the SIGKILL).
 export const alive = (pid: number) => {
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
-    return stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z';
+    return stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z' && readFileSync(`/proc/${pid}/cmdline`, 'utf8') !== '';
   } catch {
     return false;
   }

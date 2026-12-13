@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { setup, sleep, type Ctx } from './api.js';
 import { alive, allProcs, descendants } from './procs.js';
 import { rmDir, startWorker, tempDir, type Hub, type Worker } from './hub.js';
@@ -45,6 +46,7 @@ export function makeStack() {
         for (let i = 0; i < 300 && (tree.some(alive) || mine().length); i++) await sleep(50);
         left = tree.filter(alive);
         for (const p of allProcs()) if (left.includes(p.pid)) leftCmds.set(p.pid, p.cmd.slice(0, 120));
+        for (const pid of left) if (!leftCmds.has(pid)) leftCmds.set(pid, `state ${readFileSync(`/proc/${pid}/stat`, 'utf8').split(') ')[1]?.[0]} (no command line)`);
         browsers = mine();
       } finally {
         for (const pid of [...left, ...browsers]) try { process.kill(pid, 'SIGKILL'); } catch {}
