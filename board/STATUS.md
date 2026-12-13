@@ -10,10 +10,10 @@
 | 03 | Batches, lanes, long-poll | hub | 01 | merged | 1 | QA r1 pass, tag slice-03 |
 | 03b | Test stability (test-only) | tests | 03 | merged | 1 | QA r1 pass, tag slice-03b |
 | 04 | Cache + dedup | hub | 03 | merged | 2 | QA r2 pass, tag slice-04; lead fixed AC-04.9 QA test race |
-| 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | qa r1 | 1 | gate green 4e56689 |
-| 06 | Exam, labels, enrollment | hub + worker | 05 | todo | | |
+| 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | merged | 1 | QA r1 pass, tag slice-05 |
+| 06 | Exam, labels, enrollment | hub + worker | 05 | dev r1 | 1 | |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
-| 08 | BigQuery logger | ops | 05 | todo | | LIVE test needs Arthur |
+| 08 | BigQuery logger | ops | 05 | dev r1 | 1 | LIVE test needs Arthur |
 | 09 | MCP + Swagger | hub | 06 | todo | | |
 | 10 | Chaos + 24 h soak | all | 07, 08, 09 | todo | | LIVE soak needs Arthur |
 
