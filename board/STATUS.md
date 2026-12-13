@@ -1,5 +1,7 @@
 # Status
 
+⏸ Paused by Arthur on 2026-12-14 ~01:00 until the next day. Devs 06 and 08 told to stop at a safe point. Resume: SendMessage the same agents.
+
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
 
 ▶ Resumed 2026-12-13 evening. 03b merged; 02 and 04 resume on top of it.
@@ -13,7 +15,7 @@
 | 03b | Test stability (test-only) | tests | 03 | merged | 1 | QA r1 pass, tag slice-03b |
 | 04 | Cache + dedup | hub | 03 | merged | 2 | QA r2 pass, tag slice-04; lead fixed AC-04.9 QA test race |
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | merged | 1 | QA r1 pass, tag slice-05 |
-| 06 | Exam, labels, enrollment | hub + worker | 05 | dev r1 | 1 | |
+| 06 | Exam, labels, enrollment | hub + worker | 05 | dev r1 | 1 | finish-check gate red at 8544537, sent back; paused |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
 | 08 | BigQuery logger | ops | 05 | dev r1 | 1 | LIVE test needs Arthur |
 | 09 | MCP + Swagger | hub | 06 | todo | | |
