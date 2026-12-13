@@ -244,6 +244,8 @@ async function openOnce(exit: string, headless: boolean): Promise<Tab> {
   }
 }
 
+export const browserCount = () => [...POOL.values()].filter((e) => e.launched).length;
+
 // A cached browser can be half-dead (one Chromium process killed: CDP socket open, no 'disconnected', newPage fails):
 // recycle it and relaunch once.
 export async function openTab(exit: string, headless: boolean): Promise<Tab> {

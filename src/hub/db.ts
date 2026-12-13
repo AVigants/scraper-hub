@@ -140,6 +140,20 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
         started_at TEXT NOT NULL
       );
     `);
+    // Slice 08: rows for BigQuery, written in the transaction of the attempt or job they describe. AUTOINCREMENT: an id is never reused (it is the insertId).
+    this.exec(`
+      CREATE TABLE IF NOT EXISTS outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        tbl TEXT NOT NULL,
+        row TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        sent_at TEXT,
+        failed INTEGER NOT NULL DEFAULT 0,
+        error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS outbox_unsent ON outbox (tbl, id) WHERE sent_at IS NULL AND failed = 0;
+      CREATE INDEX IF NOT EXISTS outbox_created ON outbox (created_at);
+    `);
     this.exec(`
       CREATE INDEX IF NOT EXISTS jobs_batch ON jobs (batch_id, id);
       CREATE INDEX IF NOT EXISTS jobs_lane_status ON jobs (lane, status);

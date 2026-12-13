@@ -55,8 +55,10 @@ src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), 
                 exam.service.ts (the exam: tests, pages, grading, triggers; labels come from it), exam.controller.ts (GET /exam/:token/:test),
                 exits.service.ts (exits workers report, online workers, `verdict()`: is an exit left for a site), pacing.service.ts (ledger / bench, host rules, gap + in-flight per (exit IP, site)),
                 fleet.controller.ts (GET /v1/fleet, /v1/hosts/:site), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
+src/hub/bq/     BigQuery logger (slice 08): client.ts (REST, token, ensure tables, insertAll), schema.ts (the 3 tables), outbox.service.ts (rows written with the attempt / job, flush timer, fleet snapshot)
 src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim → run → post result with retries, lease renewal), exits.ts (the exit list, public-IP echo checks), http-engine.ts (fetch, classification),
                 browsers.ts (puppeteer-real-browser pool by (exit, headless), own Xvfb, idle close, kill by PID), browser-engine.ts (the browser job pipeline)
+docs/           bq-queries.sql (Grafana queries on the BigQuery tables)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
                 helpers/api.ts (hub + keys + request helpers), helpers/fleet.ts (IP echo, workers with their own IP, fleet polling, stub claims with exits), helpers/proxy.ts (502 fault proxy), helpers/stack.ts (hub + worker + sites; `worker()` adds more; checks no Chromium / Xvfb is left), helpers/exam.ts (a stub worker that sits the exam by hand: earns every label without Chromium),
                 helpers/procs.ts (/proc: a worker's browsers, Xvfb, display), fixtures/site.ts (local fixture site, incl. JS / challenge / hang pages),
@@ -99,6 +101,10 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
   `test/helpers/exam.ts` (`passExam`, `sitExam`). A browser job (headless false by default) needs `headful`: stubs claiming it send `['browser', 'headful']`. Jobs nobody can run fail `no_capable_worker`
   at submit once some worker is online and none holds the labels; a test that needs such a job to stay queued first makes a worker that holds the label and is busy (a claim with `free: 0`).
   A running exam's pages exist only until it is graded. The exam's jobs go out in one claim beyond `free`, skip pacing and the ledger, and carry `exam_origin` (the worker's SSRF guard lets that host through for that job).
+- BigQuery logger (slice 08): `BQ_PROJECT` unset = off (no outbox rows, no requests). `BQ_DATASET` (scraperhub), `BQ_LOCATION` (EU), `BQ_FLUSH_MS` (60000), `BQ_TIMEOUT_MS` (10000, per request),
+  `FLEET_EVERY_MS` (60000), `BQ_API` / `BQ_TOKEN_URL` (tests: the fake in `test/helpers/bq.ts`), credentials `GOOGLE_APPLICATION_CREDENTIALS` or gcloud ADC. The test helper hub strips every `BQ_*` and the
+  credentials from the parent env: a test hub talks to BigQuery only through a fake. Outbox rows are written inside the attempt's / ticket's transaction (`Outbox.attempt` / `Outbox.job`); every new path that
+  finishes a ticket must call `Outbox.job`. A row's `insertId` is its outbox id (AUTOINCREMENT: never reused). The worker's `GIT_SHA` env overrides `git rev-parse`.
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

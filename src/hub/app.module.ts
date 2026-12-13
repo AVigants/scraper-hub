@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
 import { AuthGuard } from './auth.js';
+import { Outbox } from './bq/outbox.service.js';
 import { ClientsService } from './clients.service.js';
 import { BatchesController, JobsController, WorkerController } from './controllers.js';
 import { Db } from './db.js';
@@ -18,6 +19,6 @@ import { WorkersService } from './workers.service.js';
 
 @Module({
   controllers: [HealthController, JobsController, BatchesController, WorkerController, FleetController, HostsController, ExamController],
-  providers: [Db, ClientsService, WorkersService, Queues, Executions, Pacing, Exits, ExamService, JobsService, DispatchService, { provide: APP_GUARD, useClass: AuthGuard }],
+  providers: [Db, ClientsService, WorkersService, Queues, Executions, Pacing, Exits, ExamService, JobsService, DispatchService, Outbox, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

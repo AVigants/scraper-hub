@@ -92,6 +92,7 @@ export class Executions {
       this.db.prepare('DELETE FROM batches WHERE created_at < ? AND id NOT IN (SELECT batch_id FROM jobs WHERE batch_id IS NOT NULL)').run(cutoff);
       const gone = this.db.prepare('SELECT id, extras_path FROM results WHERE stored_at < ? AND id NOT IN (SELECT result_id FROM jobs WHERE result_id IS NOT NULL)').all(cutoff) as { id: number; extras_path: string | null }[];
       for (const r of gone) this.db.prepare('DELETE FROM results WHERE id = ?').run(r.id);
+      this.db.prepare('DELETE FROM outbox WHERE created_at < ? AND (sent_at IS NOT NULL OR failed = 1)').run(cutoff); // unsent rows stay
       return gone.flatMap((r) => (r.extras_path ? [r.extras_path] : []));
     });
     for (const f of files) rmSync(join(config().dataDir, f), { force: true });

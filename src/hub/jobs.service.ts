@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, HttpException, Injectable, NotF
 import { JobSpec, ULID_RE, identity, site, ulid, validateUrl } from '../contract/index.js';
 import type { ClientRow } from './clients.service.js';
 import { config } from './config.js';
+import { Outbox } from './bq/outbox.service.js';
 import { Db } from './db.js';
 import { Executions, type Move } from './executions.service.js';
 import { Exits } from './exits.service.js';
@@ -34,6 +35,7 @@ export class JobsService {
     private readonly exec: Executions,
     private readonly exits: Exits,
     private readonly pacing: Pacing,
+    private readonly outbox: Outbox,
   ) {}
 
   // Schema + SSRF check; errors read "<field>: <reason>" like the validation pipe's.
@@ -74,6 +76,7 @@ export class JobsService {
       .run(id, client.id, JSON.stringify(spec), spec.engine, lane, status, deadline.toISOString(), iso, batchId, s, labels.join(','), ident, leader?.id ?? null, hit ? 1 : 0, hit?.id ?? null, hit || noExit ? iso : null);
     const error = noExit ? { class: 'no_capable_worker', message: v === 'none' ? `no online worker holds the labels this job needs: ${labels.join(', ')}` : 'every online exit is benched on this site' } : undefined;
     if (error) this.db.prepare('UPDATE jobs SET error_class = ?, error = ? WHERE id = ?').run(error.class, error.message, id);
+    if (hit || noExit) this.outbox.job(id); // finished at submit
     return { id, status, lane, site: s, labels, join: leader, error };
   }
 
@@ -91,7 +94,7 @@ export class JobsService {
 
   submit(client: ClientRow, spec: JobSpec) {
     if (this.full(client, spec)) throw new HttpException({ error: 'priority_full', retry_after: PRIORITY_RETRY_AFTER_S }, 429);
-    const j = this.insert(client, spec, null);
+    const j = this.db.tx(() => this.insert(client, spec, null));
     this.enqueue(j);
     this.queues.queued();
     return { id: j.id, status: j.status, ...(j.error && { error: j.error }) };
@@ -204,6 +207,7 @@ export class JobsService {
       const upd = this.db.prepare("UPDATE jobs SET status = 'cancelled', finished_at = ?, error_class = 'cancelled', error = 'cancelled by the client' WHERE id = ? AND status = 'queued'");
       return ids.filter((id) => {
         if (!upd.run(now, id).changes) return false;
+        this.outbox.job(id);
         moves.push(this.exec.promote(id) ?? { from: id });
         return true;
       });

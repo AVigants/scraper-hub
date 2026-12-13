@@ -4,9 +4,10 @@ import { ClaimResponse, JobSpec, type WorkerResult } from '../contract/index.js'
 import { runBrowser } from './browser-engine.js';
 import { EXITS, exitsChanged } from './exits.js';
 import { type EngineResult, runHttp } from './http-engine.js';
+import { workerStats } from './stats.js';
 
 //========== VARIABLES ==========
-export type Cfg = { hubUrl: string; key: string; name: string; slots: number; pollMs: number; allowHosts: string[]; version: string };
+export type Cfg = { hubUrl: string; key: string; name: string; slots: number; pollMs: number; allowHosts: string[]; version: string; sha: string };
 
 const LABELS = ['http', 'browser', 'headful']; // what this worker offers; the hub ignores it unless it runs with EXAM_OFF (labels come from the exam)
 const HUB_TIMEOUT_MS = 20_000;
@@ -72,7 +73,7 @@ export async function runLoop(cfg: Cfg): Promise<never> {
     try {
       if (active.size && Date.now() - lastRenew >= Math.min(MAX_RENEW_MS, leaseMs / 3)) {
         lastRenew = Date.now();
-        await post(cfg, '/v1/worker/lease', { attempt_ids: [...active] });
+        await post(cfg, '/v1/worker/lease', { attempt_ids: [...active], stats: workerStats(cfg.slots, cfg.sha) });
       }
       const free = cfg.slots - active.size;
       let started = 0;
@@ -84,7 +85,7 @@ export async function runLoop(cfg: Cfg): Promise<never> {
         const ac = new AbortController();
         const onChange = () => ac.abort();
         exitsChanged.addEventListener('change', onChange, { once: true });
-        const res = await post(cfg, '/v1/worker/claim', { free, labels: LABELS, exits: EXITS, version: cfg.version, hold_ms: hold }, false, hold + HUB_TIMEOUT_MS, ac.signal).finally(() => exitsChanged.removeEventListener('change', onChange));
+        const res = await post(cfg, '/v1/worker/claim', { free, labels: LABELS, exits: EXITS, version: cfg.version, stats: workerStats(cfg.slots, cfg.sha), hold_ms: hold }, false, hold + HUB_TIMEOUT_MS, ac.signal).finally(() => exitsChanged.removeEventListener('change', onChange));
         if (!res.ok) throw new Error(`claim: HTTP ${res.status} ${await res.text()}`);
         const claim = ClaimResponse.parse(await res.json());
         leaseMs = claim.lease_ms;

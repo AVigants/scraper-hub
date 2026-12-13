@@ -1,5 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
-import { type ClaimRequest, type JobSpec, type WorkerResult, site, ulid } from '../contract/index.js';
+import { type ClaimRequest, type JobSpec, type WorkerResult, type WorkerStats, site, ulid } from '../contract/index.js';
+import { Outbox } from './bq/outbox.service.js';
 import { config } from './config.js';
 import { Db } from './db.js';
 import { Executions } from './executions.service.js';
@@ -41,6 +42,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     private readonly exits: Exits,
     private readonly pacing: Pacing,
     private readonly exam: ExamService,
+    private readonly outbox: Outbox,
   ) {
     queues.onQueued(() => this.flush());
     pacing.onChange(() => this.flush());
@@ -75,6 +77,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   // Taking and registering the waiter happen in one tick, so a job queued in between cannot be missed.
   claim(worker: WorkerRow, req: ClaimRequest, signal: AbortSignal, origin: string): Promise<{ lease_ms: number; jobs: Claimed }> {
     this.exam.claimed(worker, req, origin);
+    if (req.stats) this.workers.setStats(worker.id, req.stats);
     const w: Claimer = { worker, free: req.free, labels: new Set(), exits: this.exits.update(worker, req.exits), wakeAt: Infinity };
     const reply = (jobs: Claimed) => ({ lease_ms: this.leaseMs, jobs });
     const jobs = this.take(w);
@@ -168,7 +171,8 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     this.wake.unref();
   }
 
-  lease(worker: WorkerRow, attemptIds: string[]) {
+  lease(worker: WorkerRow, attemptIds: string[], stats?: WorkerStats) {
+    if (stats) this.workers.setStats(worker.id, stats);
     const renewed = attemptIds.filter(
       (id) =>
         this.db
@@ -194,7 +198,11 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     if (job.status !== 'running' || job.attempt_id !== attempt.id) return { applied: false };
     const spec = JSON.parse(job.spec) as JobSpec;
     const jobSite = job.site ?? site(spec.url);
-    const finish = () => this.db.prepare('UPDATE attempts SET finished_at = ?, outcome = ?, http_status = ?, error = ? WHERE id = ?').run(new Date().toISOString(), msg.outcome, msg.http_status, msg.error, attempt.id);
+    const timings = { ...msg.timings, queue_ms: Date.parse(attempt.started_at) - Date.parse(job.created_at) };
+    const finish = () => {
+      this.db.prepare('UPDATE attempts SET finished_at = ?, outcome = ?, http_status = ?, error = ? WHERE id = ?').run(new Date().toISOString(), msg.outcome, msg.http_status, msg.error, attempt.id);
+      this.outbox.attempt(attempt.id, { timings, bytes: msg.bytes });
+    };
     const toQueued = () => this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(attempt.job_id);
 
     // A worker's own failure (browser crash, launch error) is not the job's fault: back to the queue, free, up to MAX_WORKER_ERRORS times.
@@ -233,7 +241,6 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     const extras = Object.fromEntries(EXTRA_KEYS.filter((k) => msg[k] !== undefined).map((k) => [k, msg[k]]));
     const extrasPath = Object.keys(extras).length ? writeExtras(attempt.id, extras) : null;
     const now = new Date().toISOString();
-    const timings = { ...msg.timings, queue_ms: Date.parse(attempt.started_at) - Date.parse(job.created_at) };
     const ok = msg.outcome === 'ok';
 
     const joined = this.db.tx(() => {
@@ -244,7 +251,9 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       this.db
         .prepare("UPDATE jobs SET status = ?, finished_at = ?, lease_until = NULL, result_id = ?, error_class = ?, error = ? WHERE id = ?")
         .run(ok ? 'done' : 'failed', now, res.lastInsertRowid, ok ? null : msg.outcome, ok ? null : (msg.error ?? msg.outcome), attempt.job_id);
-      return this.exec.finish(attempt.job_id);
+      const joined = this.exec.finish(attempt.job_id);
+      for (const id of [attempt.job_id, ...joined]) this.outbox.job(id);
+      return joined;
     });
     for (const id of [attempt.job_id, ...joined]) this.queues.finished(id);
     if (job.exam) this.exam.grade(job.exam, attempt.job_id, msg);
@@ -261,7 +270,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         const expired = this.db.prepare("SELECT id, attempt_id, lane, site, labels, spec, (SELECT exit_ip FROM attempts WHERE id = jobs.attempt_id) AS exit_ip FROM jobs WHERE status = 'running' AND lease_until < ?").all(now) as { id: string; attempt_id: string; lane: string; site: string | null; labels: string | null; spec: string; exit_ip: string | null }[];
         for (const j of expired) {
           this.pacing.release(j.exit_ip, j.site ?? site((JSON.parse(j.spec) as JobSpec).url));
-          this.db.prepare("UPDATE attempts SET outcome = 'lost', finished_at = ? WHERE id = ? AND outcome IS NULL").run(now, j.attempt_id);
+          if (this.db.prepare("UPDATE attempts SET outcome = 'lost', finished_at = ? WHERE id = ? AND outcome IS NULL").run(now, j.attempt_id).changes) this.outbox.attempt(j.attempt_id);
           this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(j.id);
           this.exec.mirror(j.id, 'running', 'queued');
         }
@@ -278,7 +287,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       const overdue = this.db.tx(() => {
         const ids = (this.db.prepare("SELECT id FROM jobs WHERE status = 'queued' AND deadline_at < ? LIMIT 1000").all(now) as { id: string }[]).map((r) => r.id);
         const fail = this.db.prepare("UPDATE jobs SET status = 'failed', finished_at = ?, error_class = 'deadline', error = 'the deadline passed while the job was queued' WHERE id = ? AND status = 'queued'");
-        return ids.map((id) => (fail.run(now, id), { id, move: this.exec.promote(id) }));
+        return ids.map((id) => (fail.run(now, id), this.outbox.job(id), { id, move: this.exec.promote(id) }));
       });
       for (const o of overdue) {
         this.queues.remove(o.id);

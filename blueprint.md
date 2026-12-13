@@ -196,7 +196,7 @@ All timestamps are ISO 8601 UTC (alpha bug: locale-formatted dates on the wire b
 
 ## Dispatch — claim()
 
-The worker sends `{ free, exits: [{ name, pool, country, public_ip }], health }`. (Slices 01–03: `{ free, labels, version, hold_ms? }`, labels as declared by the worker; the response also carries `lease_ms` so the worker renews at a third of it, at most every 15 s.) The hub fills up to `free`
+The worker sends `{ free, exits: [{ name, pool, country, public_ip }], health }`. (Slices 01–03: `{ free, labels, version, hold_ms? }`, labels as declared by the worker; slice 08 adds `stats: { slots, browsers, rss_bytes, chromium, sha }` (optional, also on `/lease`), and a result may carry `bytes`; the response also carries `lease_ms` so the worker renews at a third of it, at most every 15 s.) The hub fills up to `free`
 slots, each with `{ attempt_id, job, exit }`: the hub picks the exit.
 
 1. Lanes in order: exam → priority → bulk.
@@ -337,21 +337,31 @@ Built (slice 06):
 
 ## BigQuery logger
 
-Reuses Ducky's `src/runs/bigquery.ts` (REST, no SDK; service-account key or gcloud ADC; `BQ_API` points tests at a
-fake) and its outbox: rows land in SQLite first, a flush every 60 s sends unsent rows with `insertId` = row id,
-and when BigQuery is down the rows wait.
+Reuses Ducky's `src/runs/bigquery.ts` (REST, no SDK; service-account key or gcloud ADC; `BQ_API` and `BQ_TOKEN_URL`
+point tests at a fake), now in `src/hub/bq/`. Rows land in a SQLite outbox first (`outbox`: id, tbl, row, created_at,
+sent_at, failed, error), in the same transaction as the attempt or ticket they describe. A flush every `BQ_FLUSH_MS`
+(60 s) sends up to 500 unsent rows per table per request, `insertId` = the outbox id, `skipInvalidRows` on. A failed
+request (HTTP error, timeout `BQ_TIMEOUT_MS` 10 s, 401 after one token refresh) leaves the rows for the next flush; a
+row BigQuery rejects (`insertErrors`) is marked `failed` and the rest of its batch is marked sent. Dispatch never waits
+for BigQuery. Sent and failed rows older than `RETENTION_HOURS` are deleted; unsent rows stay.
 
-Dataset `a-v-dev.scraperhub` (EU), tables partitioned by day on `ts`:
+Dataset `a-v-dev.scraperhub` (EU), created with its tables at boot if missing (409 = exists), tables partitioned by day on
+`ts`. Defined in `src/hub/bq/schema.ts`:
 
-- `attempts` (clustered by site, worker): one row per page load. Job, n, client, lane, site, url, worker, exit,
-  exit IP, engine, headless, outcome, HTTP status, error, queue / nav / challenge / script / total ms, bytes,
-  worker git sha, tags.
-- `jobs` (clustered by client, site): one row per finished ticket. Batch, client, lane, site, outcome, cached,
-  attempts, worker errors, ms from submit to finish, tags.
-- `fleet` (clustered by worker): every minute, one row per online worker (slots, busy, browsers, RSS, Chromium
-  processes, version) and one hub row (queued per lane, age of the oldest queued job, workers online).
+- `attempts` (clustered by site, worker): one row per finished attempt (a lost lease too, outcome `lost`). Job, n,
+  client, lane, site, url, worker, exit, exit IP, engine, headless, outcome, HTTP status, error, queue / nav /
+  challenge / script / total ms, bytes, worker git sha, tags (JSON).
+- `jobs` (clustered by client, site): one row per finished ticket, cached ones too (0 attempts), cancelled and deadline
+  ones too. Batch, client, lane, site, outcome, cached, attempts, worker errors, ms from submit to finish, tags.
+- `fleet` (clustered by worker): every `FLEET_EVERY_MS` (60 s), one row per online worker (`kind` worker: slots, busy,
+  browsers, RSS, Chromium processes, version, sha) and one hub row (`kind` hub: queued per lane, age of the oldest
+  queued job, workers online). Workers send `stats` with each claim and lease renewal (a full worker sends no claims), the hub keeps the latest in memory; `busy` is the hub's own count of running attempts.
 
-`BQ_PROJECT`, `BQ_DATASET`, `BQ_LOCATION` unset → local only.
+Never exported: job headers, cookies, script, extras. `bytes` is the page body for the http engine; the browser engine
+knows it only when the job returns the html. Grafana queries: `docs/bq-queries.sql`.
+
+`BQ_PROJECT` unset → nothing goes to the outbox and nothing leaves the machine (`BQ_DATASET` default `scraperhub`,
+`BQ_LOCATION` default `EU`).
 
 ## API
 

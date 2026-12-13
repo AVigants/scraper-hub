@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ApiBearerAuth } from '@nestjs/swagger';
+import type { z } from 'zod';
 import type { Request, Response } from 'express';
 import { ClaimRequest, EnrollRequest, LeaseRequest, WorkerResult } from '../contract/index.js';
 import { CurrentClient, CurrentWorker, Public, WorkerOnly } from './auth.js';
@@ -113,8 +114,8 @@ export class WorkerController {
 
   @Post('lease')
   @HttpCode(200)
-  lease(@CurrentWorker() worker: WorkerRow, @Body({ schema: LeaseRequest }) body: { attempt_ids: string[] }) {
-    return this.dispatch.lease(worker, body.attempt_ids);
+  lease(@CurrentWorker() worker: WorkerRow, @Body({ schema: LeaseRequest }) body: z.infer<typeof LeaseRequest>) {
+    return this.dispatch.lease(worker, body.attempt_ids, body.stats);
   }
 
   @Post('result')

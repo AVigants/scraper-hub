@@ -8,7 +8,7 @@ const HUB_MAIN = join(ROOT, 'dist/src/hub/main.js');
 const KEY_CLI = join(ROOT, 'dist/src/hub/key-cli.js');
 const WORKER_MAIN = join(ROOT, 'dist/src/worker/main.js');
 
-export type Hub = { url: string; pid: number; dataDir: string; stop: () => Promise<void> };
+export type Hub = { url: string; pid: number; dataDir: string; out: () => string; stop: () => Promise<void> };
 
 export const tempDir = () => mkdtempSync(join(tmpdir(), 'shub-'));
 export const rmDir = (d: string) => rmSync(d, { recursive: true, force: true });
@@ -20,6 +20,8 @@ const childEnv = (dataDir: string, extra: Record<string, string> = {}) => {
   const env: Record<string, string | undefined> = { ...process.env, MAX_PARALLEL: '100000', BENCH_MS: '1', EXAM_OFF: '1', PORT: '0', DATA_DIR: dataDir, ...extra };
   delete env.BIND;
   if (extra.BIND) env.BIND = extra.BIND;
+  // Never the parent's BigQuery or Google credentials: a hub talks to BigQuery only when the test points it at a fake (slice 08).
+  for (const k of Object.keys(env)) if (/^(BQ_|FLEET_EVERY_MS$|GOOGLE_APPLICATION_CREDENTIALS$)/.test(k) && !(k in extra)) delete env[k];
   return env;
 };
 
@@ -44,6 +46,7 @@ export async function startHub(dataDir: string, extra: Record<string, string> = 
     url,
     pid: child.pid!,
     dataDir,
+    out: () => out,
     stop: () =>
       new Promise((resolve) => {
         if (child.exitCode !== null || child.signalCode !== null) return resolve();

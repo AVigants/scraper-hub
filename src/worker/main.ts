@@ -1,4 +1,5 @@
 //========== IMPORTS ==========
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseAllowHosts } from '../contract/index.js';
@@ -21,6 +22,16 @@ const EXIT_IP_TIMEOUT_MS = Number(process.env.EXIT_IP_TIMEOUT_MS || 3000);
 const VERSION = process.env.WORKER_VERSION || (JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version: string }).version; // WORKER_VERSION: tests (a new version means a new exam)
 
 //========== HELPER FUNCTIONS ==========
+// The commit this worker runs: GIT_SHA (a container has no .git), else the checkout's HEAD.
+function gitSha() {
+  if (process.env.GIT_SHA) return process.env.GIT_SHA.slice(0, 40);
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: new URL('.', import.meta.url), encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 function die(msg: string): never {
   console.error(`worker: ${msg}`);
   process.exit(1);
@@ -60,4 +71,4 @@ process.on('SIGINT', stop);
 
 await startExitChecks(EXIT_IP_URL, EXIT_CHECK_MS, EXIT_IP_TIMEOUT_MS, (m) => console.log(new Date().toISOString(), m));
 console.log(`worker ${WORKER_NAME} ready (slots=${SLOTS}, hub=${HUB_URL})`);
-await runLoop({ hubUrl: HUB_URL, key: WORKER_KEY, name: WORKER_NAME, slots: SLOTS, pollMs: POLL_MS, allowHosts: parseAllowHosts(), version: VERSION });
+await runLoop({ hubUrl: HUB_URL, key: WORKER_KEY, name: WORKER_NAME, slots: SLOTS, pollMs: POLL_MS, allowHosts: parseAllowHosts(), version: VERSION, sha: gitSha() });

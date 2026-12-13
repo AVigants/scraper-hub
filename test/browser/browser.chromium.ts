@@ -5,6 +5,8 @@ import './pool.cases.js';
 import './exam.cases.js'; // slice 06: real browser workers sitting the exam (one process with the other Chromium cases)
 import { makeStack } from '../helpers/stack.js';
 import { JS_MARKER, MARKER } from '../fixtures/site.js';
+import { startFakeBq, until } from '../helpers/bq.js';
+import { rmDir, tempDir } from '../helpers/hub.js';
 
 const t = makeStack();
 after(t.cleanup);
@@ -233,4 +235,26 @@ test('AC-02.14 extras appear only when requested', async () => {
   const err = await job({ url: s.url + uniq('/throws'), return: ['console'] });
   assert.equal(err.result.outcome, 'ok');
   assert.ok(err.result.console.some((m: { type: string; text: string }) => m.type === 'error' && /page boom/.test(m.text)), JSON.stringify(err.result.console));
+});
+
+test('AC-08.6 fleet rows count the worker\'s browsers and Chromium processes (and the page bytes reach the attempts row)', { timeout: 40_000 }, async (tc) => {
+  const dir = tempDir();
+  const f = await startFakeBq(dir);
+  tc.after(async () => (await f.close(), rmDir(dir)));
+  const s = await t.site();
+  const c = await t.stack(
+    { GIT_SHA: 'abc1234' },
+    { BQ_PROJECT: 'p', BQ_DATASET: 'd', BQ_API: f.api, BQ_TOKEN_URL: f.tokenUrl, GOOGLE_APPLICATION_CREDENTIALS: f.saFile, BQ_FLUSH_MS: '100', FLEET_EVERY_MS: '500' },
+  );
+  const r = await run(c, { engine: 'browser', url: s.url + uniq('/static'), return: ['html'] });
+  assert.equal(r.result.outcome, 'ok', JSON.stringify(r.result));
+  // the browser stays open after the job (idle close is minutes away): a snapshot after the worker's next stats scan shows it
+  const row = await until('a fleet row with the open browser', () => f.rows('fleet').find((x) => x.worker === 'w1' && x.browsers >= 1 && x.chromium >= 1), 10_000, c.dead).catch((e) => {
+    throw new Error(`${e.message}\nfleet rows: ${JSON.stringify(f.rows('fleet').slice(-4))}`);
+  });
+  assert.deepEqual([row.kind, row.sha, row.slots], ['worker', 'abc1234', 1]);
+  assert.ok(row.rss_bytes > 100_000_000, `rss ${row.rss_bytes}: the worker and its Chromium`);
+  const attempt = await until('the attempts row', () => f.rows('attempts').find((x) => x.job === r.id), 5000, c.dead);
+  assert.deepEqual([attempt.engine, attempt.headless, attempt.outcome, attempt.exit, attempt.worker_sha], ['browser', false, 'ok', 'direct', 'abc1234']);
+  assert.ok(attempt.bytes > 0 && attempt.nav_ms > 0 && attempt.total_ms >= attempt.nav_ms, JSON.stringify(attempt));
 });

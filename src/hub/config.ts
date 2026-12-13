@@ -18,5 +18,18 @@ export const config = () => ({
   examDelayMs: Number(process.env.EXAM_DELAY_MS || 1500), // the exam's delayed-content page
   examChallengeMs: Number(process.env.EXAM_CHALLENGE_MS || 4000), // the exam's challenge page clears this long after its first hit
   enrollToken: process.env.ENROLL_TOKEN || '', // unset = POST /v1/worker/enroll answers 404
+  fleetEveryMs: Number(process.env.FLEET_EVERY_MS || 60_000),
+  // BigQuery logger (slice 08): off unless BQ_PROJECT is set. BQ_API / BQ_TOKEN_URL point tests at a fake.
+  bq: process.env.BQ_PROJECT
+    ? {
+        project: process.env.BQ_PROJECT,
+        dataset: process.env.BQ_DATASET || 'scraperhub',
+        location: process.env.BQ_LOCATION || 'EU',
+        api: process.env.BQ_API || 'https://bigquery.googleapis.com/bigquery/v2',
+        tokenUrl: process.env.BQ_TOKEN_URL || '',
+        flushMs: Number(process.env.BQ_FLUSH_MS || 60_000),
+        timeoutMs: Number(process.env.BQ_TIMEOUT_MS || 10_000), // each request to BigQuery (and to the token endpoint)
+      }
+    : undefined,
   ssrfAllowHosts: parseAllowHosts(), // tests only
 });

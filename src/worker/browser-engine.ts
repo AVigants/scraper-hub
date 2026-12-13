@@ -234,7 +234,10 @@ async function pipeline(page: Page, spec: JobSpec, out: EngineResult) {
 // Extras only when asked for.
 async function extras(page: Page, spec: JobSpec, navHeaders: Record<string, string>, consoleLog: unknown[]) {
   const ex: Partial<EngineResult> = {};
-  if (spec.return.includes('html')) ex.html = await retryGone(page, () => page.content());
+  if (spec.return.includes('html')) {
+    ex.html = await retryGone(page, () => page.content());
+    ex.bytes = Buffer.byteLength(ex.html); // shortcut: bytes are known only when the job returns the html; measure the page for every job if Grafana needs it
+  }
   if (spec.return.includes('headers')) ex.headers = navHeaders;
   if (spec.return.includes('cookies')) ex.cookies = (await page.cookies()) as unknown as Record<string, unknown>[];
   if (spec.return.includes('console')) ex.console = consoleLog;

@@ -12,11 +12,22 @@ export const Exit = z.strictObject({
 });
 export type Exit = z.infer<typeof Exit>;
 
+// What a worker tells the hub about itself with each claim and each lease renewal (BigQuery fleet rows, slice 08). Busy slots are the hub's own count: a full worker doesn't claim.
+export const WorkerStats = z.strictObject({
+  slots: z.int().min(0),
+  browsers: z.int().min(0),
+  rss_bytes: z.number().min(0),
+  chromium: z.int().min(0),
+  sha: z.string().max(64),
+});
+export type WorkerStats = z.infer<typeof WorkerStats>;
+
 export const ClaimRequest = z.strictObject({
   free: z.int().min(0).max(64),
   labels: z.array(z.string().max(64)).max(32),
   exits: z.array(Exit).max(64).default([]), // none = one `direct` exit with an unknown IP
   version: z.string().max(64),
+  stats: WorkerStats.optional(),
   hold_ms: z.int().min(0).max(60_000).optional(), // how long the worker will wait for work; the hub holds min(this, CLAIM_HOLD_MS)
 });
 export type ClaimRequest = z.infer<typeof ClaimRequest>;
@@ -29,7 +40,7 @@ export const ClaimResponse = z.object({
 });
 export type ClaimResponse = z.infer<typeof ClaimResponse>;
 
-export const LeaseRequest = z.strictObject({ attempt_ids: z.array(z.string()).max(256) });
+export const LeaseRequest = z.strictObject({ attempt_ids: z.array(z.string()).max(256), stats: WorkerStats.optional() });
 
 const Timings = z.strictObject({
   queue_ms: z.number().min(0).default(0), // the hub fills this in
@@ -49,6 +60,7 @@ export const WorkerResult = z.strictObject({
   final_url: z.string().nullable().default(null),
   scraped_at: IsoUtc,
   error: z.string().max(4000).nullable().default(null),
+  bytes: z.int().min(0).optional(), // size of the page body, when the engine knows it
   data: z.unknown().default(null),
   html: z.string().optional(),
   headers: z.record(z.string(), z.string()).optional(),

@@ -92,6 +92,7 @@ export async function runHttp(spec: JobSpec, allowHosts: string[]): Promise<Engi
     final_url: url.href,
     scraped_at: new Date().toISOString(),
     error: outcome === 'ok' ? null : `HTTP ${res.status}${outcome === 'blocked' ? ' (blocked)' : ''}`,
+    bytes: Buffer.byteLength(body),
     data: null,
     warnings: [],
     timings: { queue_ms: 0, nav_ms: elapsed(), challenge_ms: 0, script_ms: 0, total_ms: elapsed() },

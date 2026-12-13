@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { config } from './config.js';
+import type { WorkerStats } from '../contract/index.js';
 import { Db } from './db.js';
 import { hashKey, newKey } from './keys.js';
 
@@ -11,6 +12,7 @@ const COLS = 'id, name, labels, version, last_seen, exam_at';
 @Injectable()
 export class WorkersService {
   private readonly cache = new Map<number, Set<string>>(); // worker id → labels (what claim() looks at on every wake-up)
+  private readonly latest = new Map<number, WorkerStats>(); // what each worker said about itself in its last claim (BigQuery fleet rows)
 
   constructor(private readonly db: Db) {}
 
@@ -62,5 +64,13 @@ export class WorkersService {
 
   setVersion(id: number, version: string) {
     this.db.prepare('UPDATE workers SET version = ? WHERE id = ?').run(version, id);
+  }
+
+  setStats(id: number, stats: WorkerStats) {
+    this.latest.set(id, stats);
+  }
+
+  stats(id: number) {
+    return this.latest.get(id);
   }
 }
