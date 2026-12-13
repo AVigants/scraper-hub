@@ -20,7 +20,7 @@ after(async () => {
 
 const spec = (url: string) => ({ engine: 'http', retry: { count: 0 }, pacing: { gap_ms: [0, 0] }, url });
 
-test('AC-08.7 a BigQuery that hangs 30 s per request does not slow dispatch: claim p95 < 50 ms, 20 jobs in 15 s, requests give up at 10 s', { timeout: 45_000 }, async () => {
+test('AC-08.7 a BigQuery that hangs 30 s per request does not slow dispatch: claim p95 < 50 ms, 20 jobs in 15 s, requests give up at 10 s', { timeout: 33_000 }, async () => {
   dirs.push(tempDir());
   const f = await startFakeBq(dirs[0]);
   closers.push(f.close);

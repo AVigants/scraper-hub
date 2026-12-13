@@ -70,7 +70,7 @@ function noSecrets(f: FakeBq, c: Ctx, more: string[] = []) {
   for (const s of [...f.state.issued, 'PRIVATE KEY', f.secrets.refresh_token, f.secrets.client_secret, ...more]) assert.ok(!haystack.includes(s), `a secret is in the logs, outbox or exported rows: ${s.slice(0, 12)}`);
 }
 
-test('AC-08.1 BigQuery env unset: the outbox stays empty, nothing is requested, scraping works', { timeout: 20_000 }, async () => {
+test('AC-08.1 BigQuery env unset: the outbox stays empty, nothing is requested, scraping works', { timeout: 7000 }, async () => {
   const f = await fake();
   const s = await site();
   // BQ_API, the token URL and credentials are set, BQ_PROJECT is not; the intervals are short, so anything that would go out goes out
@@ -88,7 +88,7 @@ test('AC-08.1 BigQuery env unset: the outbox stays empty, nothing is requested, 
   assert.deepEqual(outbox(c.hub.dataDir), []);
 });
 
-test('AC-08.2 + AC-08.3 attempts, jobs and the tables: 4 jobs (one retried) + a cached ticket → 5 + 5 rows; DAY partitions and clustering; a second boot creates nothing', { timeout: 30_000 }, async () => {
+test('AC-08.2 + AC-08.3 attempts, jobs and the tables: 4 jobs (one retried) + a cached ticket → 5 + 5 rows; DAY partitions and clustering; a second boot creates nothing', { timeout: 7000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
@@ -179,7 +179,7 @@ test('AC-08.2 + AC-08.3 attempts, jobs and the tables: 4 jobs (one retried) + a 
 
 // The fake fails or hangs every request for a while; rows wait; on recovery each arrives once, under the same insertId.
 for (const mode of ['500', 'hang'] as const) {
-  test(`AC-08.4 BigQuery ${mode === '500' ? 'answers 500' : 'hangs'} for 3 flushes: rows wait, then each arrives once under the same insertId`, { timeout: 15_000 }, async () => {
+  test(`AC-08.4 BigQuery ${mode === '500' ? 'answers 500' : 'hangs'} for 3 flushes: rows wait, then each arrives once under the same insertId`, { timeout: mode === '500' ? 8000 : 10_000 }, async () => {
     const f = await fake();
     const s = await site();
     const c = await hub(f, { BQ_TIMEOUT_MS: '400' });
@@ -209,7 +209,7 @@ for (const mode of ['500', 'hang'] as const) {
   });
 }
 
-test('AC-08.5 a row BigQuery rejects is marked failed, the rest of its batch is sent, later flushes go on', { timeout: 15_000 }, async () => {
+test('AC-08.5 a row BigQuery rejects is marked failed, the rest of its batch is sent, later flushes go on', { timeout: 6000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
@@ -231,7 +231,7 @@ test('AC-08.5 a row BigQuery rejects is marked failed, the rest of its batch is 
   assert.equal(outbox(c.hub.dataDir).filter((r) => r.failed).length, 1);
 });
 
-test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { timeout: 20_000 }, async () => {
+test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { timeout: 18_000 }, async () => {
   const f = await fake();
   const s = await site();
   const EVERY = 500;
@@ -270,7 +270,7 @@ test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { ti
   assert.equal((await c.wait(slow.id, 8000)).status, 'done');
 });
 
-test('AC-08.8 a hub killed with unsent rows sends them after the restart, under the same insertIds', { timeout: 20_000 }, async () => {
+test('AC-08.8 a hub killed with unsent rows sends them after the restart, under the same insertIds', { timeout: 5000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
@@ -288,7 +288,7 @@ test('AC-08.8 a hub killed with unsent rows sends them after the restart, under 
   assert.ok(outbox(c.hub.dataDir).every((r) => r.sent_at));
 });
 
-test('AC-08.9 a service-account key: a signed JWT gets a token; no key, token or cookie is logged, stored or exported', { timeout: 15_000 }, async () => {
+test('AC-08.9 a service-account key: a signed JWT gets a token; no key, token or cookie is logged, stored or exported', { timeout: 3000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
@@ -298,7 +298,7 @@ test('AC-08.9 a service-account key: a signed JWT gets a token; no key, token or
   noSecrets(f, c, ['COOKIE-VALUE-7']);
 });
 
-test('AC-08.9 gcloud ADC (authorized_user) at its default path: a refresh token gets a token', { timeout: 15_000 }, async () => {
+test('AC-08.9 gcloud ADC (authorized_user) at its default path: a refresh token gets a token', { timeout: 3000 }, async () => {
   const f = await fake();
   const s = await site();
   const env = { ...bqEnv(f), HOME: f.home };
@@ -311,7 +311,7 @@ test('AC-08.9 gcloud ADC (authorized_user) at its default path: a refresh token 
   noSecrets(f, c);
 });
 
-test('AC-08.9 after a 401 the token is refreshed once and the insert is retried', { timeout: 15_000 }, async () => {
+test('AC-08.9 after a 401 the token is refreshed once and the insert is retried', { timeout: 3500 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
@@ -330,7 +330,7 @@ test('AC-08.9 after a 401 the token is refreshed once and the insert is retried'
   noSecrets(f, c);
 });
 
-test('BigQuery down at boot: the tables are created when it comes back, and the rows follow', { timeout: 15_000 }, async () => {
+test('BigQuery down at boot: the tables are created when it comes back, and the rows follow', { timeout: 4500 }, async () => {
   const f = await fake();
   const s = await site();
   f.set('500');
@@ -342,7 +342,7 @@ test('BigQuery down at boot: the tables are created when it comes back, and the 
   await until('tables and rows', () => f.tableDefs.size === 3 && f.inserted.attempts.length === 1 && f.inserted.jobs.length === 1, 2 * FLUSH_MS + 700);
 });
 
-test('retention: sent outbox rows older than RETENTION_HOURS go, unsent ones stay', { timeout: 20_000 }, async () => {
+test('retention: sent outbox rows older than RETENTION_HOURS go, unsent ones stay', { timeout: 8000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f, { RETENTION_HOURS: '0.0004' }); // 1.44 s
