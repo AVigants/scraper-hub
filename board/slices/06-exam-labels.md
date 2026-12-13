@@ -31,27 +31,29 @@ offers it only to workers that can run it. New boxes join with a token.
 Cloudflare / Turnstile exam tests (they need a public zone), proxy labels (07).
 
 ## Acceptance criteria
-- **AC-06.1** A fresh worker first gets only exam jobs; once graded, `GET /v1/fleet` shows its labels and exam time;
+Every wait has a deadline (board/README.md "Time limits"): a test waits at most the time named here and fails at once
+when a worker or hub it depends on has exited.
+- **AC-06.1** A fresh worker first gets only exam jobs; graded within 15 s of its first claim (http-only within 5 s), `GET /v1/fleet` shows its labels and exam time;
   a browser-capable worker earns `http`, `browser`, `headful`.
 - **AC-06.2** Exam answers carry per-exam nonces (replaying an old answer fails); exam jobs never read or write the
   cache.
-- **AC-06.3** A worker whose browser can't start (`CHROME_PATH=/nonexistent`) earns only `http`; browser jobs never
-  reach it; http jobs do.
+- **AC-06.3** A worker whose browser can't start (`CHROME_PATH=/nonexistent`) earns only `http` within 10 s; browser jobs never
+  reach it; http jobs do (done within 5 s).
 - **AC-06.4** Two workers (http-only, browser), 20 mixed jobs needing `http`, `browser`, `headful` or
-  `requires: ["x"]` → none misrouted; the `requires: ["x"]` jobs fail `no_capable_worker`.
+  `requires: ["x"]` → none misrouted, all done within 60 s; the `requires: ["x"]` jobs fail `no_capable_worker` in the submit response.
 - **AC-06.5** A browser job while only the http-only worker is online → `failed` / `no_capable_worker` within 1 s;
   with the browser worker online but busy → it stays queued.
 - **AC-06.6** The browser starts failing after the exam → `worker_error: browser_launch`; `browser` and `headful` are
-  removed at once; the job goes to another capable worker for free; a re-exam runs; labels come back when it
-  passes. *Check:* `CHROME_PATH` = a wrapper script that execs Chromium while a flag file is absent and exits 1 while it
+  removed within 1 s; the job goes to another capable worker for free and is done within 15 s; a re-exam runs; labels come back within 15 s
+  of the flag file's removal. *Check:* `CHROME_PATH` = a wrapper script that execs Chromium while a flag file is absent and exits 1 while it
   exists, and a small
   `BROWSER_IDLE_MS` so the next job relaunches.
 - **AC-06.7** 5 `network` failures in a row across 3 sites (closed ports on 127.0.0.1, 127.0.0.2, 127.0.0.3) → a
-  re-exam runs (fleet shows a new exam time).
-- **AC-06.8** A periodic or version-triggered re-exam keeps routing on the old labels until graded.
+  re-exam runs within 5 s of the 5th failure (fleet shows a new exam time).
+- **AC-06.8** A periodic or version-triggered re-exam keeps routing on the old labels until graded (re-exam graded within 15 s).
 - **AC-06.9** Right token → key; wrong token → 401; no `ENROLL_TOKEN` → 404; re-enrolling → the old key gets 401 and
-  the new one works; a worker's own enrollment persists its key and survives a restart without enrolling again.
-- **AC-06.10** A normal job pointing at the hub's exam URL is refused by the worker (`refused`); exam jobs to it work.
+  the new one works; a worker's own enrollment persists its key and survives a restart without enrolling again (back online in fleet within 5 s).
+- **AC-06.10** A normal job pointing at the hub's exam URL is refused by the worker (`refused`, within 5 s); exam jobs to it work.
 
 ## Changes earlier behaviour
 - Declared labels are ignored and a fresh worker takes its exam first: tests that time a worker's first jobs start

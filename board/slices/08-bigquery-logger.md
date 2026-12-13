@@ -32,24 +32,26 @@ slow never slows dispatch and never loses rows.
 Grafana dashboards, BigQuery views, backfilling the alpha's data.
 
 ## Acceptance criteria
+Every wait has a deadline (board/README.md "Time limits"): a test waits at most the time named here and fails at once
+when a worker or hub it depends on has exited.
 - **AC-08.1** BigQuery env unset → the outbox stays empty, no request leaves the machine (a fake on `BQ_API` gets
   none), scraping works.
 - **AC-08.2** With the fake: 4 distinct jobs (one retried once) and a 5th ticket that repeats one of them from the
-  cache → after one flush the fake holds 5 `attempts` rows and 5 `jobs` rows (the cached one: `cached: true`, 0
+  cache → after one flush (within 5 s of the last job finishing, with a small flush interval) the fake holds 5 `attempts` rows and 5 `jobs` rows (the cached one: `cached: true`, 0
   attempts); fields match the schema (site, worker, exit, exit IP, engine, outcome, HTTP status,
   timings, bytes, worker sha, tags; ticket, lane, cached, attempts, ms from submit to finish).
 - **AC-08.3** Dataset and table creation requests carry DAY partitioning on `ts` and the clustering from the
   blueprint; a second boot creates nothing new.
-- **AC-08.4** The fake answers 500 (or hangs) for 3 flushes → rows wait; when it recovers every row arrives once.
+- **AC-08.4** The fake answers 500 (or hangs) for 3 flushes → rows wait; when it recovers every row arrives once, within 2 flush intervals.
   Retries reuse the same `insertId`; sent rows are never sent again.
 - **AC-08.5** The fake rejects row 2 of a batch → that row is marked `failed` with the error, the others are marked
-  sent, later flushes go on.
-- **AC-08.6** With a small `FLEET_EVERY_MS`, each interval brings one row per online worker (slots, busy, browsers,
+  sent (within 1 flush interval), later flushes go on.
+- **AC-08.6** With a small `FLEET_EVERY_MS`, each interval brings, within that interval + 1 s, one row per online worker (slots, busy, browsers,
   RSS, Chromium count, version) and one hub row (queued per lane, age of the oldest queued job, workers online).
-- **AC-08.7** A fake that hangs 30 s per request doesn't slow dispatch: claim p95 stays < 50 ms and jobs finish.
-- **AC-08.8** Hub killed with unsent rows → they are sent after restart, with the same `insertId`s.
+- **AC-08.7** A fake that hangs 30 s per request doesn't slow dispatch: claim p95 stays < 50 ms and 20 jobs finish within 15 s. Each BigQuery request has its own deadline (≤ 10 s).
+- **AC-08.8** Hub killed with unsent rows → they are sent within 2 flush intervals of the restart, with the same `insertId`s.
 - **AC-08.9** The token works from a service-account key and from an ADC `authorized_user` file (fake token
-  endpoint); after a 401 the token is refreshed once and the insert retried. No token, key or cookie appears in
+  endpoint); after a 401 the token is refreshed once and the insert retried within 1 flush interval. No token, key or cookie appears in
   logs, in the outbox or in the exported rows.
 - **AC-08.10** `docs/bq-queries.sql` holds the 4 queries and uses only columns that exist in the schemas.
 - **AC-08.11** `LIVE=1` (Arthur's go: the run creates `a-v-dev.scraperhub`): rows of a 20-job run show up in
