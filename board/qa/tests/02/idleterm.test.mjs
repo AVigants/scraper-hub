@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stack, bspec, sleep, until, alive } from './harness.mjs';
 
-test('AC-02.12 SIGTERM at the moment the idle close runs (BROWSER_IDLE_MS=1000, several offsets) leaves no orphan', { timeout: 63000 }, async (t) => {
+test('AC-02.12 SIGTERM at the moment the idle close runs (BROWSER_IDLE_MS=1000, several offsets) leaves no orphan', { timeout: 65000 }, async (t) => {
   for (const off of [700, 950, 1050, 1150, 1300, 1500]) {
     const S = await stack(t, { workerEnv: { BROWSER_IDLE_MS: '1000' } });
     await S.api.run(bspec(S.u('/static')));

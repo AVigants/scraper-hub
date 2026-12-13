@@ -8,7 +8,7 @@ import { stack, bspec, sleep, until, alive, tmp } from './harness.mjs';
 
 const mkExe = (name, body) => { const f = join(tmp(), name); writeFileSync(f, body); chmodSync(f, 0o755); return f; };
 
-test('AC-02.16 CHROME_PATH=/bin/false: 4 attempts, all worker_error, whole job <= 10 s, worker alive', { timeout: 9000 }, async (t) => {
+test('AC-02.16 CHROME_PATH=/bin/false: 4 attempts, all worker_error, whole job <= 10 s, worker alive', { timeout: 7000 }, async (t) => {
   const S = await stack(t, { workerEnv: { CHROME_PATH: '/bin/false' } });
   const t0 = Date.now();
   const j = await S.api.run(bspec(S.u('/static')), 25000);
@@ -22,7 +22,7 @@ test('AC-02.16 CHROME_PATH=/bin/false: 4 attempts, all worker_error, whole job <
   assert.deepEqual(S.worker.tree().map((p) => p.pid), [], 'nothing left');
 });
 
-test('AC-02.16 a Chromium that hangs: each attempt fails within LAUNCH_TIMEOUT_MS (3 s) + 2 s, its process is killed, worker alive', { timeout: 44000 }, async (t) => {
+test('AC-02.16 a Chromium that hangs: each attempt fails within LAUNCH_TIMEOUT_MS (3 s) + 2 s, its process is killed, worker alive', { timeout: 42000 }, async (t) => {
   // keeps the profile dir in its command line (like Chromium does), so the worker can find and kill it
   const hang = mkExe('hang.sh', '#!/bin/sh\nexec node -e "setTimeout(()=>{},60000)" -- "$@"\n');
   const S = await stack(t, { workerEnv: { CHROME_PATH: hang, LAUNCH_TIMEOUT_MS: '3000' } });
@@ -39,7 +39,7 @@ test('AC-02.16 a Chromium that hangs: each attempt fails within LAUNCH_TIMEOUT_M
   assert.ok(await until(() => S.worker.tree().length === 0, 3000), 'hung Chromium killed: ' + S.worker.tree().map((p) => p.pid + ' ' + p.cmd.slice(0, 60)).join('|'));
 });
 
-test('AC-02.16 the default deadline is 30 s and a normal launch is not hit by it (a real launch takes seconds)', { timeout: 10000 }, async (t) => {
+test('AC-02.16 the default deadline is 30 s and a normal launch is not hit by it (a real launch takes seconds)', { timeout: 7000 }, async (t) => {
   const S = await stack(t);
   const t0 = Date.now();
   const j = await S.api.run(bspec(S.u('/static')), 25000);
@@ -47,7 +47,7 @@ test('AC-02.16 the default deadline is 30 s and a normal launch is not hit by it
   assert.ok(Date.now() - t0 < 15000);
 });
 
-test('AC-02.16 a launch that dies late (Chromium exits 1.5 s after spawn) still fails at once, not after the deadline', { timeout: 26000 }, async (t) => {
+test('AC-02.16 a launch that dies late (Chromium exits 1.5 s after spawn) still fails at once, not after the deadline', { timeout: 24000 }, async (t) => {
   const late = mkExe('late.sh', '#!/bin/sh\nsleep 1.5\nexit 1\n');
   const S = await stack(t, { workerEnv: { CHROME_PATH: late } });
   const t0 = Date.now();

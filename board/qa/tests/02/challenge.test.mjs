@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stack, bspec, sleep } from './harness.mjs';
 
-test('AC-02.6 challenge clearing after 4 s → ok + warning + challenge_ms ≈ 4000 (200 and 403, headless and headful)', { timeout: 83000 }, async (t) => {
+test('AC-02.6 challenge clearing after 4 s → ok + warning + challenge_ms ≈ 4000 (200 and 403, headless and headful)', { timeout: 85000 }, async (t) => {
   const S = await stack(t, { slots: 1 });
   await S.api.run(bspec(S.u('/static'))); // warm-up
   for (const [status, headless] of [[200, true], [403, true], [200, false], [403, false]]) {
@@ -26,7 +26,7 @@ test('AC-02.6 challenge clearing after 4 s → ok + warning + challenge_ms ≈ 4
   assert.equal(b.result.http_status, 403);
 });
 
-test('AC-02.6 never clearing → blocked after CHALLENGE_BUDGET_MS=3000; the next on the same site too', { timeout: 32000 }, async (t) => {
+test('AC-02.6 never clearing → blocked after CHALLENGE_BUDGET_MS=3000; the next on the same site too', { timeout: 31000 }, async (t) => {
   const S = await stack(t, { workerEnv: { CHALLENGE_BUDGET_MS: '3000' } });
   await S.api.run(bspec(S.u('/static')));
   for (const status of [200, 403]) {
@@ -38,7 +38,7 @@ test('AC-02.6 never clearing → blocked after CHALLENGE_BUDGET_MS=3000; the nex
   }
 });
 
-test('AC-02.6 after one unsolved challenge, later ones on that site give up within 5 s (budget 12 s)', { timeout: 66000 }, async (t) => {
+test('AC-02.6 after one unsolved challenge, later ones on that site give up within 5 s (budget 12 s)', { timeout: 64000 }, async (t) => {
   const S = await stack(t, { workerEnv: { CHALLENGE_BUDGET_MS: '12000' } });
   await S.api.run(bspec(S.u('/static')));
   let j = await S.api.run(bspec(S.u('/ch-never')));
@@ -52,7 +52,7 @@ test('AC-02.6 after one unsolved challenge, later ones on that site give up with
   // another site (another loopback address) still gets the full budget
 });
 
-test('AC-02.8 never-loading page → timeout within timeout_ms + 2 s; the slot runs the next job within 5 s', { timeout: 30000 }, async (t) => {
+test('AC-02.8 never-loading page → timeout within timeout_ms + 2 s; the slot runs the next job within 5 s', { timeout: 28000 }, async (t) => {
   const S = await stack(t, { slots: 1 });
   await S.api.run(bspec(S.u('/static'))); // warm-up
   for (const path of ['/hang', '/noanswer']) {

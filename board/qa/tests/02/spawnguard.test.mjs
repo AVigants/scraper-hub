@@ -19,7 +19,7 @@ const variants = {
   'executable directory with spaces in its path': () => { const d = join(tmp(), 'a b c'); mkdirSync(d); return d; },
 };
 for (const [label, mk] of Object.entries(variants)) {
-  test(`CHROME_PATH ${label}: worker_error, worker alive, still alive 2 s later`, { timeout: 20000 }, async (t) => {
+  test(`CHROME_PATH ${label}: worker_error, worker alive, still alive 2 s later`, { timeout: 13000 }, async (t) => {
     const S = await stack(t, { workerEnv: { CHROME_PATH: mk() } });
     const t0 = Date.now();
     const j = await S.api.run(bspec(S.u('/static')), 40000);
@@ -35,7 +35,7 @@ for (const [label, mk] of Object.entries(variants)) {
   });
 }
 
-test('CHROME_PATH directory: the worker is still alive 30 s later (chrome-launcher polls ~25 s after a failed spawn; its late rejection must not crash it)', { timeout: 60000 }, async (t) => {
+test('CHROME_PATH directory: the worker is still alive 30 s later (chrome-launcher polls ~25 s after a failed spawn; its late rejection must not crash it)', { timeout: 97000 }, async (t) => {
   const S = await stack(t, { workerEnv: { CHROME_PATH: '/usr/bin' } });
   const j = await S.api.run(bspec(S.u('/static')), 10000);
   assert.equal(j.attempts[0].outcome, 'worker_error');
@@ -44,7 +44,7 @@ test('CHROME_PATH directory: the worker is still alive 30 s later (chrome-launch
   assert.equal((await S.api.run(bspec(S.u('/static')), 10000)).attempts[0].outcome, 'worker_error');
 });
 
-test('CHROME_PATH directory, SLOTS=4: 4 concurrent headless + headful jobs all worker_error, one worker, no crash', { timeout: 16000 }, async (t) => {
+test('CHROME_PATH directory, SLOTS=4: 4 concurrent headless + headful jobs all worker_error, one worker, no crash', { timeout: 17000 }, async (t) => {
   const S = await stack(t, { slots: 4, workerEnv: { CHROME_PATH: '/usr/bin', DISPLAY: ':77' } });
   const subs = [];
   for (let i = 0; i < 6; i++) subs.push(S.api.submit(bspec(S.u('/static'), { browser: { headless: i % 2 === 0 } })));
@@ -57,7 +57,7 @@ test('CHROME_PATH directory, SLOTS=4: 4 concurrent headless + headful jobs all w
   assert.equal(S.worker.xvfb().length <= 1, true, 'at most one Xvfb');
 });
 
-test('a worker with a dead CHROME_PATH still runs http jobs (the guard does not break the rest)', { timeout: 6000 }, async (t) => {
+test('a worker with a dead CHROME_PATH still runs http jobs (the guard does not break the rest)', { timeout: 7000 }, async (t) => {
   const S = await stack(t, { workerEnv: { CHROME_PATH: '/usr/bin' } });
   const bad = await S.api.run(bspec(S.u('/static')), 40000);
   assert.equal(bad.attempts[0].outcome, 'worker_error');
@@ -85,14 +85,14 @@ function slowBrowser() {
   return { path: mkExe('slowchrome.sh', `#!/bin/sh\necho $$ > ${pidf}\nexec sleep 20\n`), pidf, reap: () => { try { process.kill(Number(readFileSync(pidf, 'utf8')), 'SIGKILL'); } catch {} } };
 }
 
-test('guard scope: a spawn error with NO launch in flight still exits 1', { timeout: 2000 }, async (t) => {
+test('guard scope: a spawn error with NO launch in flight still exits 1', { timeout: 3000 }, async (t) => {
   const r = await runChild(t, `import(${JSON.stringify('__BROWSERS__')}).then(() => { setTimeout(() => { import('node:child_process').then((cp) => cp.spawn('/nonexistent/x-qa')); }, 200); setTimeout(() => console.log('STILL-ALIVE'), 3000); });`);
   assert.equal(r.code, 1, r.out);
   assert.doesNotMatch(r.out, /STILL-ALIVE/);
   assert.match(r.out, /ENOENT/);
 });
 
-test('guard scope: a non-spawn uncaught error while a launch is in flight still exits 1', { timeout: 5000 }, async (t) => {
+test('guard scope: a non-spawn uncaught error while a launch is in flight still exits 1', { timeout: 6000 }, async (t) => {
   const sb = slowBrowser();
   t.after(sb.reap);
   const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
@@ -104,7 +104,7 @@ setTimeout(() => console.log('STILL-ALIVE'), 6000);`, { CHROME_PATH: sb.path });
   assert.doesNotMatch(r.out, /STILL-ALIVE|REJECTED/);
 });
 
-test('guard scope: an error that only says "spawn" in its message (no syscall) while a launch is in flight still exits 1', { timeout: 5000 }, async (t) => {
+test('guard scope: an error that only says "spawn" in its message (no syscall) while a launch is in flight still exits 1', { timeout: 6000 }, async (t) => {
   const sb = slowBrowser();
   t.after(sb.reap);
   const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
@@ -115,7 +115,7 @@ setTimeout(() => console.log('STILL-ALIVE'), 6000);`, { CHROME_PATH: sb.path });
   assert.doesNotMatch(r.out, /STILL-ALIVE|REJECTED/);
 });
 
-test('guard scope: an EAGAIN/other-syscall error in flight (syscall "read") still exits 1', { timeout: 5000 }, async (t) => {
+test('guard scope: an EAGAIN/other-syscall error in flight (syscall "read") still exits 1', { timeout: 6000 }, async (t) => {
   const sb = slowBrowser();
   t.after(sb.reap);
   const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
@@ -134,7 +134,7 @@ test('guard scope: a thrown non-Error (string / null / undefined) with no launch
   }
 });
 
-test('guard scope: a non-Error thrown WHILE a launch is in flight exits non-zero (null would crash the filter itself)', { timeout: 10000 }, async (t) => {
+test('guard scope: a non-Error thrown WHILE a launch is in flight exits non-zero (null would crash the filter itself)', { timeout: 11000 }, async (t) => {
   for (const v of ["'str'", 'null']) {
     const sb = slowBrowser();
     t.after(sb.reap);

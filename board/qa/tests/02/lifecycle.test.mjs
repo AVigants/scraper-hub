@@ -11,7 +11,7 @@ const nothingLeft = (w, label) => {
   assert.equal(left.length, 0, `${label}: leftover ${left.map((p) => p.pid + ' ' + p.cmd.slice(0, 70)).join(' | ')}`);
 };
 
-test('AC-02.12 SIGKILL the browser mid-job → worker_error then ok; worker survives; SIGTERM leaves nothing', { timeout: 32000 }, async (t) => {
+test('AC-02.12 SIGKILL the browser mid-job → worker_error then ok; worker survives; SIGTERM leaves nothing', { timeout: 23000 }, async (t) => {
   const S = await stack(t, { slots: 1 });
   await S.api.run(bspec(S.u('/static')));
   const before = S.worker.browsers();
@@ -39,7 +39,7 @@ test('AC-02.12 SIGKILL the browser mid-job → worker_error then ok; worker surv
   nothingLeft(S.worker, 'after SIGTERM');
 });
 
-test('AC-02.12 SIGKILL only the browser main process (children survive for a moment) still recovers', { timeout: 27000 }, async (t) => {
+test('AC-02.12 SIGKILL only the browser main process (children survive for a moment) still recovers', { timeout: 19000 }, async (t) => {
   const S = await stack(t, { slots: 1 });
   await S.api.run(bspec(S.u('/static')));
   const r = await S.api.submit(bspec(S.u('/page?ms=3000&i=killmain')));
@@ -57,7 +57,7 @@ test('AC-02.12 SIGKILL only the browser main process (children survive for a mom
   assert.deepEqual(reparented.map((p) => p.pid + ' ' + p.cmd.slice(0, 60)), [], 'nothing of the dead browser reparented to init');
 });
 
-test('AC-02.12 SIGTERM while a launch is in flight leaves no orphan (several timings)', { timeout: 44000 }, async (t) => {
+test('AC-02.12 SIGTERM while a launch is in flight leaves no orphan (several timings)', { timeout: 29000 }, async (t) => {
   for (const delay of [0, 150, 400, 900]) {
     const S = await stack(t, { slots: 1, worker: false });
     const w = S.startWorker();
@@ -74,7 +74,7 @@ test('AC-02.12 SIGTERM while a launch is in flight leaves no orphan (several tim
   }
 });
 
-test('worker_error is re-queued free at most 3 times, then failed (browser killed on every attempt)', { timeout: 34000 }, async (t) => {
+test('worker_error is re-queued free at most 3 times, then failed (browser killed on every attempt)', { timeout: 30000 }, async (t) => {
   const S = await stack(t, { slots: 1 });
   await S.api.run(bspec(S.u('/static')));
   const r = await S.api.submit(bspec(S.u('/page?ms=6000&i=cap'), { retry: { count: 0 } }));
@@ -112,7 +112,7 @@ function mkExe(name, body, mode = 0o755) {
   return f;
 }
 for (const [label, mk] of [...Object.entries(badPaths), ...Object.entries(slowPaths)]) {
-  test(`a browser that cannot launch (CHROME_PATH ${label}) → worker_error for the job, the worker process keeps running`, { timeout: 7000 }, async (t) => {
+  test(`a browser that cannot launch (CHROME_PATH ${label}) → worker_error for the job, the worker process keeps running`, { timeout: 6000 }, async (t) => {
     const S = await stack(t, { workerEnv: { CHROME_PATH: mk() } });
     const r = await S.api.submit(bspec(S.u('/static')));
     const j = await S.api.until(r.json.id, ['failed', 'done', 'cancelled'], 6000).catch(() => null);
@@ -132,7 +132,7 @@ test('a browser that dies at launch (CHROME_PATH=/bin/false) is a worker_error, 
   assert.ok(alive(S.worker.pid));
 });
 
-test('AC-02.15 headful runs on the worker\'s own Xvfb even when DISPLAY points elsewhere; one Xvfb per worker, not per launch', { timeout: 94000 }, async (t) => {
+test('AC-02.15 headful runs on the worker\'s own Xvfb even when DISPLAY points elsewhere; one Xvfb per worker, not per launch', { timeout: 86000 }, async (t) => {
   const S = await stack(t, { workerEnv: { DISPLAY: ':77', BROWSER_IDLE_MS: '2000' } });
   assert.equal(S.worker.xvfb().length, 0, 'no Xvfb before the first headful job (lazy) or exactly one');
   for (let i = 0; i < 3; i++) {

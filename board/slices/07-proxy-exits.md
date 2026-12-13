@@ -25,6 +25,11 @@ carry between jobs that share an exit and user agent, and never leak across cook
   in the browser too (request interception on document requests, same rules as the http engine's per-hop check), with a
   fixture test: a page that redirects to a refused address ends `refused`.
 
+- Carry-over from slice 02 QA r3 (D1, accepted as a shortcut by Arthur): a SIGTERM during a headful launch leaves two
+  `chrome_crashpad_handler` processes for ~11 s (their `--database` is `~/.config/chromium/Crash Reports`, outside the
+  profile, so the profile-tree kill misses them). Put the crash dir inside the profile (`--crash-dumps-dir`) or disable
+  the crash reporter; then move `board/qa/tests/02/crashpad.test.mjs` into `test/qa/02/` and make it pass.
+
 ## Out of scope
 Paid residential providers (exits stay pluggable), named sessions.
 

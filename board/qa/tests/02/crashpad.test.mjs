@@ -9,7 +9,7 @@ const crashpads = () => new Set(allProcs().filter((p) => p.cmd.includes('chrome_
 const fresh = (before) => [...crashpads()].filter((p) => !before.has(p) && alive(p));
 const left = (before) => fresh(before).map((pid) => allProcs().find((p) => p.pid === pid)?.cmd.slice(0, 100) ?? pid);
 
-test('AC-02.12 SIGTERM the instant a launch begins (x6, headful as by default): no chrome_crashpad_handler of the worker remains', { timeout: 90000 }, async (t) => {
+test('AC-02.12 SIGTERM the instant a launch begins (x6, headful as by default): no chrome_crashpad_handler of the worker remains', { timeout: 33000 }, async (t) => {
   for (let i = 0; i < 6; i++) {
     const before = crashpads();
     const S = await stack(t, { worker: false });
@@ -22,7 +22,7 @@ test('AC-02.12 SIGTERM the instant a launch begins (x6, headful as by default): 
   }
 });
 
-test('AC-02.12 SIGTERM after jobs finished, and after the browser was SIGKILLed mid-job: no chrome_crashpad_handler remains', { timeout: 40000 }, async (t) => {
+test('AC-02.12 SIGTERM after jobs finished, and after the browser was SIGKILLed mid-job: no chrome_crashpad_handler remains', { timeout: 23000 }, async (t) => {
   const before = crashpads();
   const S = await stack(t);
   await S.api.run(bspec(S.u('/static')));
