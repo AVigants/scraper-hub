@@ -75,8 +75,9 @@ export function exited(child) {
   return new Promise((res) => { if (child.exitCode !== null || child.signalCode !== null) return res(); child.once('exit', () => res()); });
 }
 
+// MAX_PARALLEL / BENCH_MS (slice 05): pacing and benches are not under test here; one fixture site takes many jobs at once and many blocks.
 export async function startHub({ dataDir = tmp(), env = {} } = {}) {
-  const child = spawn('node', [HUB], { env: baseEnv({ DATA_DIR: dataDir, PORT: '0', ...env }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('node', [HUB], { env: baseEnv({ DATA_DIR: dataDir, PORT: '0', MAX_PARALLEL: '100000', BENCH_MS: '1', ...env }), stdio: ['ignore', 'pipe', 'pipe'] });
   procs.add(child);
   let out = '';
   const url = await new Promise((res, rej) => {
@@ -98,10 +99,11 @@ export function mkKey(hub, kind, name, extra = []) {
 }
 
 // Worker with its own TMPDIR (Chromium profiles + Xvfb are found through it). stop() = SIGTERM, the way the worker is meant to stop.
+// EXIT_IP_URL (slice 05): a closed port, so a test worker never asks the internet for its IP.
 export function startWorker({ hubUrl, key, name = 'w', slots = 1, allow = '127.0.0.1', env = {} }) {
   const tdir = tmp();
   const child = spawn('node', [WORKER], {
-    env: baseEnv({ HUB_URL: hubUrl, WORKER_KEY: key, WORKER_NAME: name, SLOTS: String(slots), POLL_MS: '100', SSRF_ALLOW_HOSTS: allow, TMPDIR: tdir, ...env }),
+    env: baseEnv({ HUB_URL: hubUrl, WORKER_KEY: key, WORKER_NAME: name, SLOTS: String(slots), POLL_MS: '100', EXIT_IP_URL: 'http://127.0.0.1:1/', SSRF_ALLOW_HOSTS: allow, TMPDIR: tdir, ...env }),
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   procs.add(child);
