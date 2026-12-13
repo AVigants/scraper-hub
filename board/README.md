@@ -154,6 +154,8 @@ earlier behaviour it changes on purpose under "Changes earlier behaviour".
 - More sites = more loopback addresses (127.0.0.2, 127.0.0.3 …): an IP host is its own site; list them in
   `SSRF_ALLOW_HOSTS`.
 - Knobs come from env or the test's own fixtures, never from editing source.
+- From slice 05: test hubs that are not about pacing or benches set `MAX_PARALLEL` high and `BENCH_MS` small; test workers
+  get `EXIT_IP_URL` (a closed port is fine). A test that needs a worker online waits for it in `GET /v1/fleet` first.
 - A wait in a test has a deadline and stops at once when a process it needs has died (Time limits).
 - A test file exits by itself after its last test: kill and await every process a test starts (hub, worker, browser,
   fixture server) in `t.after()`, also when the test fails. `run.sh` kills a run after 600 s or over 8 GB; the gate counts it red.

@@ -67,6 +67,9 @@ when a worker or hub it depends on has exited.
   `pacing: { gap_ms: [0, 0] }` and, where they need parallel tabs, a host rule with a higher `max_parallel`.
 - Retries: `timeout`, `network`, `http_5xx` and `blocked` now retry (default `retry.count` 2). Tests that expect one
   attempt (AC-01.4 and similar) set `retry: { count: 0 }`.
+- Lead, 2026-12-13: instead of a host rule per test hub, test harnesses may start hubs with env `MAX_PARALLEL` (default
+  `max_parallel` for sites without a rule; real default 1) and `BENCH_MS`, and workers with `EXIT_IP_URL` on a closed
+  port. `test/exits.test.ts` keeps the real defaults.
 
 ## Traps
 - A bench is only survivable with 2+ exits → with one, fail fast (AC-05.8).
