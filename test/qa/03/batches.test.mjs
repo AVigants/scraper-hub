@@ -160,8 +160,8 @@ test('AC-03.3 batch cancel: queued → cancelled, running finish normally, count
   await worker.stop();
   worker = startWorker({ hubUrl: hub.url, key: mkKey(hub, 'worker', 'w2'), slots: 2, name: 'w2' });
   
-  const N = 30;
-  const r = await A.submit({ jobs: Array.from({ length: N }, () => item('/slow?ms=1500&key=cx')) });
+  const N = 30; // own key per job: the fixture only slows the first hit of a key
+  const r = await A.submit({ jobs: Array.from({ length: N }, (_, i) => item(`/slow?ms=1500&key=cx${i}`)) });
   const bid = r.json.batch_id;
   // wait until 2 are running
   const end = Date.now() + 10000;
