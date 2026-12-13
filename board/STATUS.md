@@ -15,7 +15,7 @@ QA 04 r1: everything passes except G2 (the flake above) and D1 (RETENTION_HOURS 
 | 01 | Tracer bullet (http engine) | core | 00 | merged | 1 | QA r1 pass, tag slice-01 |
 | 02 | Browser engine | worker | 01 | dev r1 | 1 | paused: fix in (Chromium tree kill, try/finally cleanup), gate not green yet; last REPEAT=3 runs flaked only in slice 03 timing tests (AC-03.8 p95, long-poll trickle) — cause unknown |
 | 03 | Batches, lanes, long-poll | hub | 01 | merged | 1 | QA r1 pass, tag slice-03 |
-| 03b | Test stability (test-only) | tests | 03 | dev r1 | 1 | flaky earlier tests block 02/04 gates |
+| 03b | Test stability (test-only) | tests | 03 | qa r1 | 1 | gate green 9e96082 |
 | 04 | Cache + dedup | hub | 03 | qa r1 | 1 | QA on c3c3419 paused; branch merged main → 42668b4; solo 50k benchmark not run yet |
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | todo | | |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | todo | | |
