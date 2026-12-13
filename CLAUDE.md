@@ -33,7 +33,7 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
   with Chromium). One at a time machine-wide, own cgroup capped at 5 CPUs / 8 GB / no swap, killed after 600 s
   (`RUN_TIMEOUT_S`), whole cgroup killed afterwards. `gate.sh` uses it. The guard refuses bare `node --test`, `npm test`
   and hand-started hubs/workers. Details: board/README.md "Machine resources".
-- `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`).
+- `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/*.test.js` (top level only) and `test/qa/**/*.test.mjs`, then `dist/test/bench/*.test.js` alone: timing benchmarks live in `test/bench/` so no other file's load skews them).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
   `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
@@ -54,7 +54,7 @@ src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), 
 src/worker/     main.ts (env, start), loop.ts (claim → run → post result with retries, lease renewal), http-engine.ts (fetch, classification)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
                 helpers/api.ts (hub + keys + request helpers), helpers/proxy.ts (502 fault proxy), fixtures/site.ts (local fixture site),
-                qa/ (QA's regression .test.mjs, run by npm test)
+                bench/ (timing benchmarks, run alone after the rest), qa/ (QA's regression .test.mjs, run by npm test)
 ```
 
 ## Gotchas
