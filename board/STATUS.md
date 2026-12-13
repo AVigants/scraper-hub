@@ -1,6 +1,7 @@
 # Status
 
 ⏸ Paused by Arthur on 2026-12-14 ~01:00 until the next day. Devs 06 and 08 told to stop at a safe point. Resume: SendMessage the same agents.
+On resume: `test/qa/03/lanes.test.mjs` AC-03.4 flaked again (1575 ms and 2048 ms vs a 1500 ms limit): make it deterministic before more gates trip on it.
 
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
 
@@ -17,7 +18,7 @@
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | merged | 1 | QA r1 pass, tag slice-05 |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | dev r1 | 1 | finish-check gate red at 8544537, sent back; paused |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
-| 08 | BigQuery logger | ops | 05 | dev r1 | 1 | LIVE test needs Arthur |
+| 08 | BigQuery logger | ops | 05 | dev r1 | 1 | paused at c575e48: built, final gate not confirmed (AC-08.6 chromium after TTL change unseen); LIVE skipped; merge after 06 conflicts db/workers/dispatch, exam jobs must log via Outbox |
 | 09 | MCP + Swagger | hub | 06 | todo | | |
 | 10 | Chaos + 24 h soak | all | 07, 08, 09 | todo | | LIVE soak needs Arthur |
 
