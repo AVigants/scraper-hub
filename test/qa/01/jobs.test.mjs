@@ -7,7 +7,7 @@ const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 let hub, site, A, worker;
 before(async () => {
   site = await startSite();
-  hub = await startHub({ env: { SSRF_ALLOW_HOSTS: '127.0.0.1', LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8', TZ: 'Europe/Berlin' } });
+  hub = await startHub({ env: { SSRF_ALLOW_HOSTS: '127.0.0.1', CLAIM_HOLD_MS: '300', LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8', TZ: 'Europe/Berlin' } });
   A = api(hub.url, mkKey(hub, 'client', 'alpha'));
   worker = startWorker({ hubUrl: hub.url, key: mkKey(hub, 'worker', 'qa-worker-1'), name: 'qa-worker-1', slots: 2, env: { LANG: 'de_DE.UTF-8', LC_ALL: 'de_DE.UTF-8', TZ: 'Europe/Berlin' } });
 });
@@ -151,7 +151,7 @@ test('AC-01.8 a real 5 MB page comes back through the worker intact (sha256)', a
 
 test('AC-01.10 cancel: queued → cancelled and never dispatched; running / finished → 409', async () => {
   // a second hub without worker so the job stays queued deterministically
-  const hub2 = await startHub({ env: { SSRF_ALLOW_HOSTS: '127.0.0.1' } });
+  const hub2 = await startHub({ env: { SSRF_ALLOW_HOSTS: '127.0.0.1', CLAIM_HOLD_MS: '300' } });
   try {
     const C = api(hub2.url, mkKey(hub2, 'client', 'c'));
     const wkey = mkKey(hub2, 'worker', 'late');
