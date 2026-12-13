@@ -1,0 +1,398 @@
+# ScraperHub v1 — Blueprint
+
+Status 2026-12-13: design agreed in discussion with Arthur. Nothing built. The alpha (`../scraperhub`,
+`../scraperhub-worker`, live on the Pi) stays untouched until its callers move.
+
+## What it is
+
+The scraping service Arthur's products call. A caller submits jobs: a URL plus how to scrape it (browser
+settings, headers, cookies, what to wait for) and optional JavaScript that runs in the loaded page and returns
+data. The hub queues the jobs, hands each one to a worker that can run it, paces requests per site per exit IP,
+retries, caches, and logs every attempt to BigQuery. Workers are Arthur's own machines (and their proxy exits)
+running a real browser.
+
+First caller: Ducky (≈ 10 projects × 10k URLs; previews must start at once). Then conradseo and others.
+
+Not in scope: outside customers, a SERP API (that is `../serp-api`), scheduling, a dashboard.
+
+## Decisions (Arthur, 2026-12-13)
+
+- Own machines only, from different IPs. Not commercial. Caller JavaScript is trusted: callers and workers are both ours.
+- TypeScript everywhere, one repo. Hub = NestJS 12 (copied from `../temp/nice-ui`), worker = plain TypeScript.
+- Hub runs locally on fedora for now. No Pi deploys. Tests run here.
+- Cache on by default, 24 h per entry: a result scraped at 13:37 is served until 13:37 the next day.
+- No dashboard. Every attempt goes to BigQuery; Grafana reads it when needed.
+- Two queues: bulk (1000 jobs in → 1000 tickets out, the caller waits) and a deliberately short priority lane with a per-client cap.
+- The entrance exam stays: workers hold only the capability labels they passed; the hub works out what a job needs from its spec and offers it only to workers that can run it.
+- Volume is not a design constraint: scale by adding workers or proxy exits.
+- Callers decide *when* (their own cron); the hub decides *how*.
+
+## Kept from the alpha (settled, don't relitigate)
+
+- **Pull, not push.** Workers ask for work; the hub picks a job for that worker. That is what lets it route around
+  an exit IP that is blocked on a site. No broker: a broker can't route around a consumer.
+- **The hub routes, the worker paces.** Which job and which exit = hub (it sees the fleet and every site's history).
+  How many at once = worker (its RAM, its cores).
+- **Key = identity.** Never a name taken from the request body.
+- **The body decides, not the status.** Cloudflare serves challenges as 200, 403 and 503.
+- **SSRF checks on both sides.** Hub at submit, worker again before fetching (DNS can change in between, and workers sit in home LANs).
+- **State lives in storage.** In-memory structures are rebuilt from SQLite at boot; a restart loses nothing.
+
+## Architecture
+
+```
+callers (Ducky, conradseo, agents)
+   │  REST /v1 + MCP, Bearer client key
+   ▼
+HUB   Nest 12 on fedora, 127.0.0.1:3060 (BIND=<tailnet ip> lets remote workers in)
+   ├─ SQLite (WAL)   jobs, attempts, results, workers, exits, ledger, host rules, BigQuery outbox
+   ├─ data/extras/   gz files: html / headers / cookies / console, only when a job asks for them
+   ├─ dispatch       claim(): lane → labels → per-site queues → exit choice (bench, pacing)
+   ├─ exam           fixture pages + pinned exam jobs → labels
+   └─ bq exporter    outbox → insertAll every 60 s
+   ▲
+   │  POST /v1/worker/claim (long-poll) · /lease · /result, Bearer worker key
+   │
+WORKERS   container, TS: N slots, browsers keyed by (exit, headless), contexts per (UA, cookie set)
+```
+
+## Job spec (contract v1)
+
+One zod schema in `src/contract` validates on submit (hub) and on claim (worker), and generates OpenAPI and the
+MCP tool input.
+
+```jsonc
+POST /v1/jobs            // one job, or { "jobs": [ ... ] } up to 1000
+{
+  "url": "https://www.pkwteile.de/...",
+  "engine": "browser",
+  "browser": { "headless": false, "device": "desktop", "user_agent": null,
+               "locale": "de-DE", "timezone": "Europe/Berlin", "geolocation": null,
+               "block": ["image", "font", "media"] },
+  "request": { "headers": {}, "cookies": [] },
+  "wait":    { "until": "domcontentloaded", "timeout_ms": 30000, "selector": ".price", "selector_timeout_ms": 10000 },
+  "script":  "(async () => ({ price: ... }))()",
+  "script_timeout_ms": 15000,
+  "return":  [],
+  "proxy":   "any",
+  "accept_status": ["2xx"],
+  "retry":   { "count": 2, "on": ["timeout", "network", "blocked", "http_5xx"] },
+  "pacing":  { "gap_ms": [1000, 3000] },
+  "max_age_s": 86400,
+  "priority": "bulk",
+  "deadline_s": null,
+  "requires": [],
+  "tags": { "project": "ducky-de", "scraper": "S3@v1", "extractor": "E2@v5" },
+  "client_ref": "ducky:run42:row17"
+}
+```
+
+| Field | Default | Notes |
+|---|---|---|
+| `url` | required | http(s) only, SSRF-checked, ≤ 8 KB |
+| `engine` | `browser` | `http` = plain fetch: no `script`, no `browser` block |
+| `browser.headless` | `false` | headful under Xvfb: Ducky's DE sites answer headless with 403, and the alpha ran headful in production |
+| `browser.device` | `desktop` | `mobile` = 390×844 touch viewport |
+| `browser.user_agent` | `null` | null = the browser's own |
+| `browser.locale` / `timezone` / `geolocation` | none | locale also sets Accept-Language unless a header does |
+| `browser.block` | image, font, media | resource types only; analytics stay on (they can feed what a script reads) |
+| `request.headers` / `cookies` | none | |
+| `wait.until` | `domcontentloaded` | or `load`, `networkidle2` |
+| `wait.selector` | none | polled after load, before `script` |
+| `script` | none | an expression evaluated in the page; a promise is awaited; must return JSON → `result.data` |
+| `return` | `[]` with a script, `["html"]` without | extras: `html`, `headers`, `cookies`, `console` |
+| `proxy` | `any` | `any` = any exit the worker has; `direct`; `<pool>`; `<pool>:<country>`. Pin a pool when geo matters |
+| `accept_status` | `["2xx"]` | numbers and/or classes; an accepted 404 is a result (and caches) |
+| `retry.count` / `on` | 2 / timeout, network, blocked, http_5xx | the caller's budget; the hub picks where each retry runs |
+| `pacing.gap_ms` | `[1000, 3000]` | random gap per (exit IP, site) after each start; a host rule can set a floor |
+| `max_age_s` | 86400 | accept a cached result up to this age; 0 = always fresh |
+| `priority` | `bulk` | `priority` = the short lane, capped per client |
+| `deadline_s` | bulk 48 h, priority 300 s | past it → `failed: deadline` |
+| `requires` | `[]` | extra labels; the hub derives the usual ones itself |
+| `tags` | `{}` | ≤ 10 string pairs, copied to BigQuery |
+| `client_ref` | none | unique per client: the same ref returns the same ticket (safe client retries) |
+
+**Identity** (cache and in-flight dedup) = sha256 of the canonical form of the fields that change the output:
+normalized url, engine, browser, request, wait, script, return, proxy, accept_status. Not retry, pacing,
+priority, deadline, tags, client_ref, max_age_s.
+
+## Result
+
+```jsonc
+GET /v1/jobs/:id[?wait=60]
+{
+  "id": "01J…", "batch_id": "01J…",
+  "status": "done",                                  // queued | running | done | failed | cancelled
+  "lane": "bulk", "created_at": "…", "finished_at": "…",
+  "cached": false, "age_s": 0,
+  "result": {
+    "outcome": "ok", "http_status": 200, "final_url": "…", "scraped_at": "…",
+    "data": { "price": 17.8 },
+    "html": "…", "headers": {}, "cookies": [], "console": [],   // only the requested extras
+    "warnings": ["bot check solved in 5.1 s"],
+    "timings": { "queue_ms": 0, "nav_ms": 0, "challenge_ms": 0, "script_ms": 0, "total_ms": 0 },
+    "worker": "fedora", "exit": "mullvad:se-got"
+  },
+  "error": null,                                     // { class, message } when failed
+  "attempts": [ { "n": 1, "worker": "…", "exit": "…", "outcome": "timeout", "took_ms": 0 } ]
+}
+```
+
+All timestamps are ISO 8601 UTC (alpha bug: locale-formatted dates on the wire broke a caller).
+
+## Outcomes and retries
+
+| Outcome | Meaning | Retried | Strikes the ledger |
+|---|---|---|---|
+| `ok` | loaded, status accepted, script returned | — | — |
+| `blocked` | block-shaped status or body, unsolved challenge | yes, on another exit IP | yes (exit IP × site) |
+| `timeout` | navigation, selector or script deadline | yes, any exit | no |
+| `network` | DNS, refused, reset, TLS | yes, any exit | no |
+| `http_4xx` / `http_5xx` | status not accepted and not block-shaped | 5xx yes, 4xx no | no |
+| `script_error` | the script threw or returned non-JSON | no (the caller's bug) | no |
+| `worker_error` | browser didn't launch, crashed, exit dead | free re-run elsewhere, max 3 | no; the worker loses labels → re-exam |
+| `no_capable_worker` | no online worker has the labels, or every exit is benched on the site | — | — |
+| `deadline` / `cancelled` | | — | — |
+
+`network` failures in a row across different sites from one worker (a MITM'd network, as with the alpha's
+"genuine Segay") are a worker problem, not a site problem → re-exam.
+
+## Lanes, tickets, waiting
+
+- **Bulk** (default): first in, first out. A batch submit returns one `batch_id` and a ticket per job; rejected
+  items come back with their index and reason, and the rest are accepted.
+- **Priority**: always handed out before bulk. Capped per client (waiting + running, default 5) and in total
+  (default 20). Over the cap → `429 priority_full`, never a silent move to bulk.
+- **Exam** jobs go before both, pinned to one worker.
+- **Fast results:** workers' claim requests are held open up to 25 s (long-poll), so a job starts the moment it
+  is submitted if a slot is free. `POST /v1/jobs?wait=60` (single job) and `GET /v1/jobs/:id?wait=60` hold until
+  done or the timeout (≤ 90 s, under Cloudflare's 100 s in case the hub goes behind a tunnel later).
+- Priority skips the queue, never the pacing: a preview that gets the IP blocked helps nobody.
+- If BigQuery shows priority waits are too long, add one reserved priority slot per worker.
+
+## Cache
+
+- Per entry: a result is served while its age ≤ the request's `max_age_s` (default 24 h).
+- Hit → the ticket is born `done`, with `cached: true` and `age_s`.
+- Only accepted results are cached. Failures never.
+- In-flight dedup: an identical job already queued or running → the new ticket joins it, and one execution
+  completes them all. A priority ticket joining a queued bulk one moves that execution to the priority lane.
+- `max_age_s: 0` skips the cache read; the fresh result is still stored.
+- ⚠️ **Scheduled monitors:** a daily cron that submits a whole list at once finds every entry from yesterday's run
+  less than 24 h old (all of them were scraped after the cron time). The whole run is served from cache, every
+  other day. Scheduled runs send `max_age_s` below their cadence (Ducky: 0).
+
+## Dispatch — claim()
+
+The worker sends `{ free, exits: [{ name, pool, country, public_ip }], health }`. The hub fills up to `free`
+slots, each with `{ attempt_id, job, exit }`: the hub picks the exit.
+
+1. Lanes in order: exam → priority → bulk.
+2. Inside a lane, iterate **sites, not jobs**: in-memory FIFO queues per (lane, site), ordered by their oldest
+   job. One eligibility check per site, so 50k queued jobs for one site in its pacing gap cost nothing (a job
+   scan would be O(queue) on every claim).
+3. A site is eligible for this worker when the job's labels ⊆ the worker's labels and one of the worker's exits
+   in the job's pool is: not benched on the site, not in this job's `tried_by` (for `blocked` retries), past its
+   pacing gap on the site, and under `max_parallel` there.
+4. Take the oldest job of the first eligible site; skip jobs whose identity is already running.
+5. Mark it running, `lease_until = now + 60 s`, and set that exit's next allowed start on the site to now + random(`gap_ms`).
+6. Nothing eligible → hold the request until a job arrives, a gap opens, or 25 s pass.
+
+**Leases.** The worker renews every 15 s while working. An expired lease puts the job back in the queue, so a dead
+worker's jobs come back within a minute and a slow page is never handed out twice. Each attempt has an
+`attempt_id`: a result POST with an old or repeated id changes nothing, so retrying the POST after a 502 is
+safe. Result bodies are gzip-encoded.
+
+## Pacing and the ledger
+
+- **Site** = registrable domain (port the alpha's `domainOf` with its `gov.lv` rule and its tests).
+- **What gets burned is the exit IP, not the worker.** Ledger and pacing key on (exit public IP, site). Home
+  machines behind one IP share one row; a worker with 10 Mullvad exits has 10.
+- Ledger: 3 `blocked` in a row on (IP, site) → benched there for 1 h. Other sites are unaffected.
+- Pacing: after a start on (IP, site), the next start waits random(`gap_ms`). `max_parallel` per (IP, site) defaults to 1.
+- Host rules (`PUT /v1/hosts/:site`): a gap floor and `max_parallel`. Absent = defaults. Ducky's touchy DE sites
+  (pkwteile drops pages without a 4–7 s gap) go here or in their jobs' `pacing`.
+- The hub can't see public IPs (over the tailnet it only sees 100.x addresses), so workers report them: at start
+  and every 30 min, per exit, through that exit, from an external IP echo.
+
+## Workers: exits, browsers, sessions
+
+- Config: `HUB_URL`, `WORKER_NAME`, `WORKER_KEY` or `ENROLL_TOKEN`, `SLOTS`, `MAX_BROWSERS`, and an exits file in
+  serp-api's format (`direct`, `mullvad:se socks5://…`; `../serp-api/scripts/mullvad-pool.js` writes it).
+- Proxy and headless are fixed when a browser launches → browsers keyed by (exit, headless): launched lazily,
+  closed after 5 min idle, least-recently-used closed past `MAX_BROWSERS`, recycled on a CDP timeout or memory growth.
+- Inside a browser: one context per (user agent, cookie set). Cookies a job earns (Cloudflare clearance is bound
+  to IP + UA) carry over to the next job with the same UA on that exit; jobs with different cookie sets don't see
+  each other's. When a browser closes, its contexts' cookies stay in worker memory and are restored on relaunch.
+- Every job gets a fresh tab. The browser's first tab is never used (alpha: closing a wedged first tab killed the whole browser).
+- One job, in order: SSRF re-check → tab setup (viewport, UA, headers + Accept-Language, timezone, geolocation,
+  navigator.language, blocking, cookies) → navigate → challenge handling (body decides; wait up to 30 s while
+  puppeteer-real-browser solves it; only 5 s on that exit + site after one went unsolved) → one retry on
+  "execution context destroyed" (client-side redirects) → wait.selector (polled) → script with its timeout →
+  extras → classify → release the tab with a 3 s bound → POST the result.
+- `http` engine: native fetch through the exit (serp-api's SOCKS5 undici dispatcher), same headers, cookies, UA and classification.
+
+## Exam, labels, enrollment
+
+- Labels v1: `http`, `browser`, `headful`, `proxy:<pool>`. Later: `cf_challenge`, `turnstile` (they need a public Cloudflare zone).
+- The hub derives what a job needs: `engine: http` → `http`; `engine: browser` → `browser`; `headless: false` →
+  `headful`; `proxy: <pool>` → `proxy:<pool>`; plus anything in `requires`.
+- The exam = ordinary jobs pinned to one worker and exit, against fixture pages the hub serves (port from the
+  alpha's `exam.js`): static, JS-rendered, delayed content, a redirect chain with a JS redirect, an accepted 404,
+  a fake challenge that clears after 4 s, and a header echo (UA, headers, cookies, locale). The answers are known,
+  so grading is a comparison. Proxy labels use a public page + IP echo through the exit (a proxy exit can't reach
+  the hub's tailnet address).
+- When: on first claim (until then the worker only gets exam jobs), every 24 h, on a new worker version, after
+  `worker_error: browser_launch`, and after a run of `network` failures. A re-exam keeps the old labels until it
+  is graded, except after a launch failure: then `browser` and `headful` go at once.
+- A job no online worker can run fails at once with `no_capable_worker` instead of waiting out its deadline.
+- Enrollment: `ENROLL_TOKEN` in the worker's `.env` → `POST /v1/worker/enroll { name }` → the worker gets its own
+  key, keeps it in its data volume, and takes the exam. Re-enrolling a name replaces its key (rebuilt box). A hub
+  CLI mints client keys, and worker keys by hand. Dropped alpha rules: one worker per IP (IP-keyed pacing handles
+  shared IPs), 72 h revocation, generated names.
+
+## BigQuery logger
+
+Reuses Ducky's `src/runs/bigquery.ts` (REST, no SDK; service-account key or gcloud ADC; `BQ_API` points tests at a
+fake) and its outbox: rows land in SQLite first, a flush every 60 s sends unsent rows with `insertId` = row id,
+and when BigQuery is down the rows wait.
+
+Dataset `a-v-dev.scraperhub` (EU), tables partitioned by day on `ts`:
+
+- `attempts` (clustered by site, worker): one row per page load. Job, n, client, lane, site, url, worker, exit,
+  exit IP, engine, headless, outcome, HTTP status, error, queue / nav / challenge / script / total ms, bytes,
+  worker git sha, tags.
+- `jobs` (clustered by client, site): one row per finished ticket. Batch, client, lane, site, outcome, cached,
+  attempts, worker errors, ms from submit to finish, tags.
+- `fleet` (clustered by worker): every minute, one row per online worker (slots, busy, browsers, RSS, Chromium
+  processes, version) and one hub row (queued per lane, age of the oldest queued job, workers online).
+
+`BQ_PROJECT`, `BQ_DATASET`, `BQ_LOCATION` unset → local only.
+
+## API
+
+Client key (`Authorization: Bearer …`):
+
+| Route | |
+|---|---|
+| `POST /v1/jobs[?wait=s]` | one job or `{ jobs: […] }` ≤ 1000 → tickets (+ `batch_id`, `rejected`) |
+| `GET /v1/jobs/:id[?wait=s]` | status + result |
+| `DELETE /v1/jobs/:id` | cancel if queued |
+| `GET /v1/batches/:id` | counts per status; `?results=1&status=done&after=<cursor>` pages through results |
+| `DELETE /v1/batches/:id` | cancel what is still queued |
+| `GET` / `PUT /v1/hosts/:site` | host rules |
+| `GET /v1/fleet` | workers, labels, exits, queue depth (JSON, not a dashboard) |
+| `POST /mcp` | the same as MCP tools |
+| `GET /docs` | Swagger |
+
+Worker key: `POST /v1/worker/enroll` (token instead of a key), `/v1/worker/claim`, `/v1/worker/lease`,
+`/v1/worker/result`. Open: `GET /v1/health`.
+
+## Data model (SQLite via node:sqlite, WAL)
+
+```
+clients   id, name, key_hash, priority_cap, created_at
+workers   id, name, key_hash, slots, version, labels, exam, last_seen, disabled
+exits     worker_id, name, pool, country, public_ip, checked_at
+jobs      id (the ticket), client_id, batch_id, client_ref, spec, identity, site, lane, requires, status,
+          deadline_at, retries_left, worker_errors, tried_by, attempt_id, lease_until, result_id,
+          error_class, error, created_at, finished_at
+attempts  id, job_id, n, worker_id, exit, exit_ip, started_at, finished_at, outcome, http_status, error,
+          timings, bytes, worker_sha
+results   id, identity, attempt_id, outcome, http_status, final_url, data, extras_path, scraped_at
+ledger    exit_ip, site, ok, fail, streak, benched_until, last_at
+hosts     site, gap_floor_ms, max_parallel, note
+outbox    id, tbl, row, created_at, sent_at
+```
+
+Keys are stored as sha256 hashes. `RETENTION_HOURS` (default 72) deletes old jobs, attempts, results and extras
+files (specs hold cookies and headers); BigQuery keeps the history. Rebuilt in memory at boot: per (lane, site)
+queues, pacing state, in-flight counts, held claims; running jobs whose lease expired go back to queued.
+
+## Security
+
+- The hub binds 127.0.0.1; `BIND=<tailnet ip>` lets remote workers in. Tailnet traffic bypasses the host firewall
+  on every node (`ts-input`), so keys are the gate.
+- Caller scripts run unsandboxed in worker browsers. Fine because every caller is ours; revisit before anyone else gets a key.
+- SSRF: scheme, credentials in the URL, private/reserved ranges incl. CGNAT, checked after DNS — by the hub at
+  submit and by the worker before fetching. The exam fixtures are the only allowlisted private origin.
+
+## Repo layout
+
+```
+src/contract/   zod: job, result, worker messages; identity(); site()
+src/hub/        main.ts, app.ts, db.ts, jobs/, dispatch/ (claim, lanes, pacing, ledger),
+                workers/ (enroll, exam, fixtures), cache/, hosts/, bq/, mcp/
+src/worker/     main.ts, loop.ts, browsers.ts, run-job.ts, http-engine.ts, exits.ts, ssrf.ts
+test/           unit, e2e (hub + real worker vs a local fixture site), chaos, soak
+docker/         worker image + run.sh (ported from the alpha)
+```
+
+Nest 12 is ESM-only (`.js` suffix on local imports); `@nestjs/swagger` 12 needs TypeScript ≤ 6; zod 4 schemas feed
+validation, Swagger and MCP (nice-ui gotchas).
+
+## Build order (vertical slices: one slice → tests → docs → commit)
+
+0. Scaffold from nice-ui: hub boots, SQLite, client-key CLI, `/v1/health`, contract package, test harness.
+1. Tracer bullet: submit one job → worker (`http` engine) claims → result → `GET /v1/jobs/:id`. Leases, attempt ids, gzip results.
+2. Browser engine: browser pool (direct exit), the full spec, challenge handling, the alpha's traps as tests.
+3. Batches and lanes: per-site queues, priority caps, long-poll claim, `?wait`.
+4. Cache and in-flight dedup.
+5. Exit IPs, ledger, pacing, host rules, retry routing, `worker_error`.
+6. Exam, labels, enrollment, `no_capable_worker`.
+7. Exits: Mullvad pool, browsers per (exit, headless), contexts per (UA, cookie set), cookie carry-over.
+8. BigQuery logger (fake-BigQuery e2e, as in Ducky).
+9. MCP + Swagger pass.
+10. Chaos suite + 24 h soak.
+11. Ducky moves its previews and runs to the hub (in Ducky's repo).
+
+## v1.00 exit criteria
+
+- The `/v1` contract is frozen; a breaking change means `/v2`.
+- Chaos suite: hub restart mid-run, worker SIGKILL mid-job, Chromium killed, 502 on a result POST, dead proxy exit,
+  a site that crawls, malformed worker results → 0 jobs lost, 0 doubled, 0 stuck.
+- 24 h soak on fedora with Ducky's DE list over Mullvad exits: flat memory, 0 orphan Chromium/Xvfb, success at
+  least as good as the alpha's on the same list.
+- Ducky's previews and scheduled runs go through the hub.
+
+## Deferred
+
+SERP (stays in serp-api) · webhooks · navigation `steps` (click → new page → extract) · `http` → `browser`
+auto-escalation · screenshots · named sessions · a residential proxy provider (exits are pluggable) · Cloudflare
+exam tests (need a public zone) · Pi / tunnel deploy · round-robin between projects in bulk · a reserved priority
+slot · result cross-checks and trust scores.
+
+## Traps to carry over (each becomes a test)
+
+From the alpha:
+- The slot pool collapsed to one slot on a trickle (slots retired on a briefly empty board). Test pools and
+  keep-alives against a trickle, not a burst, and test that idle timers really expire.
+- A tab whose navigation timed out never settles its CDP calls → bound every release (3 s). Never use or close the browser's first tab.
+- `domcontentloaded` races client-side redirects → one retry on "execution context destroyed".
+- Closing a browser mid-launch orphaned Chromium → await the launch first.
+- A 403/503 without challenge markers → one short re-read before judging.
+- `--no-sandbox` raises Chrome's infobar = a free bot signal. Never.
+- Containers: docker's default seccomp kills Chromium's sandbox (`SECCOMP=unconfined` knob; podman is fine);
+  `--shm-size` ≈ 256 MB per slot; SELinux `:Z` on mounts; `podman build --format docker` keeps HEALTHCHECK;
+  no user knobs in Dockerfile `ENV` (they silently beat `.env`).
+- Big result POSTs through Cloudflare came back 502 → idempotent retries.
+- Routing tests passed on the wrong worker because ids were URL hashes → pin jobs in tests.
+
+From serp-api:
+- Chromium 157 sets `navigator.webdriver = true` unless `--disable-blink-features=AutomationControlled`.
+- puppeteer-real-browser leaks one Xvfb per launch → one shared display.
+- prb's async `targetcreated` handler throws an unhandled TargetCloseError → process exit → scoped guard.
+- Kill Chromium by PID on close (orphans); self-heal a half-dead browser after a crash.
+- `ElementHandle.click()` hangs on Wayland headful → in-page clicks, Xvfb by default.
+- `waitForSelector` wedges on re-render → polled waits; a per-attempt deadline; recycle the browser on a CDP timeout.
+
+From Ducky:
+- After one unsolved challenge on a site, later ones get ≤ 5 s instead of the full budget.
+- `cf_clearance` is bound to the UA (and IP) → cookies carried per (exit, UA).
+- Some pages render an empty shell first (trodo `.price-block`): wait for an element that arrives with the content.
+
+## Open — verify during build
+
+- Do puppeteer-real-browser's patches hold in non-default browser contexts? If not, context-per-UA becomes browser-per-UA.
+- Browser churn with many exits: the hub may need to prefer exits the worker reports as warm.
+- Chromium can't authenticate SOCKS5 proxies. Mullvad's need none; a paid provider may need an HTTP proxy with `page.authenticate`.
