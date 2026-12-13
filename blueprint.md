@@ -232,6 +232,7 @@ safe. Result bodies are gzip-encoded.
   "execution context destroyed" (client-side redirects) → wait.selector (polled) → script with its timeout →
   extras → classify → release the tab with a 3 s bound → POST the result.
 - `http` engine: native fetch through the exit (serp-api's SOCKS5 undici dispatcher), same headers, cookies, UA and classification.
+  Redirects are followed by hand (max 10) with the SSRF re-check on every hop, so a redirect into private space ends `refused`; a cross-origin hop drops `cookie` and `authorization`.
 
 ## Exam, labels, enrollment
 
