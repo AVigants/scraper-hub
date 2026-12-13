@@ -32,16 +32,26 @@ export function makeStack() {
       assert.equal(res.status, 202, await res.clone().text());
       return c.wait((await res.json()).id, ms);
     },
+    // Everything is stopped even when an assertion fails (a test file must never hang); leftovers are SIGKILLed, then reported.
     async cleanup() {
       const tree = workers.flatMap((w) => descendants(w.pid).map((p) => p.pid));
-      await Promise.all(workers.map((w) => w.kill('SIGTERM')));
-      // after the worker stops no Chromium or Xvfb it started remains
-      for (let i = 0; i < 100 && tree.some(alive); i++) await sleep(50);
-      assert.deepEqual(tree.filter(alive), [], 'processes left behind by the workers');
-      assert.deepEqual(allProcs().filter((p) => tmps.some((d) => p.cmd.includes(`--user-data-dir=${d}`))).map((p) => p.pid), [], 'Chromium left behind');
-      await Promise.all(hubs.map((h) => h.stop()));
-      await Promise.all(sites.map((s) => s.close()));
-      dirs.forEach(rmDir);
+      const mine = () => allProcs().filter((p) => tmps.some((d) => p.cmd.includes(`--user-data-dir=${d}`))).map((p) => p.pid);
+      let left: number[] = [];
+      let browsers: number[] = [];
+      try {
+        await Promise.allSettled(workers.map((w) => w.kill('SIGTERM')));
+        // after the worker stops no Chromium or Xvfb it started remains: wait for the whole tree, with a deadline
+        for (let i = 0; i < 300 && (tree.some(alive) || mine().length); i++) await sleep(50);
+        left = tree.filter(alive);
+        browsers = mine();
+      } finally {
+        for (const pid of [...left, ...browsers]) try { process.kill(pid, 'SIGKILL'); } catch {}
+        await Promise.allSettled(hubs.map((h) => h.stop()));
+        await Promise.allSettled(sites.map((s) => s.close()));
+        dirs.forEach(rmDir);
+      }
+      assert.deepEqual(left, [], 'processes left behind by the workers');
+      assert.deepEqual(browsers, [], 'Chromium left behind');
     },
   };
 }

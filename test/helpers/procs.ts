@@ -25,10 +25,11 @@ export function descendants(pid: number, procs = allProcs()): Proc[] {
 export const browsersOf = (workerPid: number) => descendants(workerPid).filter((p) => /chrom/.test(p.cmd.split(' ')[0]) && !p.cmd.includes('--type='));
 export const xvfbsOf = (workerPid: number) => descendants(workerPid).filter((p) => /Xvfb/.test(p.cmd.split(' ')[0]));
 
+// A zombie (killed, not yet reaped by its parent) counts as gone.
 export const alive = (pid: number) => {
   try {
-    process.kill(pid, 0);
-    return true;
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    return stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z';
   } catch {
     return false;
   }

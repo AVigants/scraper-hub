@@ -16,6 +16,7 @@ const BROWSER_IDLE_MS = Number(process.env.BROWSER_IDLE_MS) || 300_000;
 const PROTOCOL_TIMEOUT_MS = Number(process.env.PROTOCOL_TIMEOUT_MS) || 30_000;
 const CLOSE_BOUND_MS = 5000;
 const RELEASE_BOUND_MS = 3000;
+const KILL_TRIES = 200; // × 50 ms
 
 // chrome-launcher's default flags minus --disable-component-update (prb removes it too: component updates are part of
 // looking like a real browser). prb's own list hardcodes --no-sandbox (a yellow infobar = a free bot signal), so we
@@ -84,20 +85,37 @@ function seedProfile() {
   return dir;
 }
 
-// prb connects (no browser.process()), so find Chromium by its profile dir: the main process and every helper carry it.
+// Every live (non-zombie) process of a browser: the ones carrying its profile dir, plus all their descendants (GPU, utility and
+// renderer helpers, which do not all carry it). Chromium's children may be spawned while we look, so callers loop until it is empty.
 function profilePids(profile: string): number[] {
-  const pids: number[] = [];
+  const parent = new Map<number, number>();
+  const roots: number[] = [];
   for (const name of readdirSync('/proc')) {
     if (!/^\d+$/.test(name)) continue;
     try {
-      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes(`--user-data-dir=${profile}`)) pids.push(Number(name));
+      const stat = readFileSync(`/proc/${name}/stat`, 'utf8');
+      const [state, ppid] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      if (state === 'Z') continue; // dead, waiting for its parent to reap it
+      parent.set(Number(name), Number(ppid));
+      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes(`--user-data-dir=${profile}`)) roots.push(Number(name));
     } catch {} // gone already
   }
-  return pids;
+  const found = new Set(roots);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const [pid, ppid] of parent) if (found.has(ppid) && !found.has(pid)) (found.add(pid), (grew = true));
+  }
+  return [...found];
 }
 
-function killProfile(profile: string) {
-  for (const pid of profilePids(profile)) try { process.kill(pid, 'SIGKILL'); } catch {}
+// SIGKILL the whole tree and wait until it is gone (a bounded wait: SIGKILL cannot be refused, but reaping takes a moment under load).
+async function killProfile(profile: string) {
+  for (let i = 0; i < KILL_TRIES; i++) {
+    const pids = profilePids(profile);
+    if (!pids.length) break;
+    for (const pid of pids) try { process.kill(pid, 'SIGKILL'); } catch {}
+    await sleep(50);
+  }
   rmSync(profile, { recursive: true, force: true });
 }
 
@@ -122,11 +140,11 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
     browser.on('disconnected', () => {
       if (POOL.get(entry.key) === entry) POOL.delete(entry.key);
       clearTimeout(entry.timer);
-      killProfile(profile);
+      void killProfile(profile);
     });
     return { browser, profile };
   } catch (e) {
-    killProfile(profile); // a launch that died half-way may have left Chromium running
+    await killProfile(profile); // a launch that died half-way may have left Chromium running
     throw e;
   }
 }
@@ -138,7 +156,7 @@ async function shut(entry: Entry) {
   const launched = await entry.launching.catch(() => null); // never close mid-launch: that orphaned Chromium
   if (!launched) return;
   await bounded(launched.browser.close(), CLOSE_BOUND_MS);
-  killProfile(launched.profile);
+  await killProfile(launched.profile);
 }
 
 function armIdle(entry: Entry) {

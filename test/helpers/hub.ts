@@ -83,6 +83,8 @@ export async function startWorker(hubUrl: string, workerKey: string, extra: Reco
       new Promise((resolve) => {
         if (child.exitCode !== null || child.signalCode !== null) return resolve();
         child.once('exit', () => resolve());
+        const force = setTimeout(() => child.kill('SIGKILL'), 20_000); // a worker that ignores SIGTERM must not hang the test file
+        child.once('exit', () => clearTimeout(force));
         process.kill(child.pid!, signal);
       }),
   };

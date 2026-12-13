@@ -107,8 +107,11 @@ test('AC-02.12 stopping the worker during a browser launch leaves no orphan', as
   await until(() => descendants(c.worker.pid).length > 0, 15_000, 5); // Xvfb or Chromium is starting
   const seen = new Set<number>();
   const watch = setInterval(() => descendants(c.worker.pid).forEach((p) => seen.add(p.pid)), 5);
-  await c.worker.kill('SIGTERM');
-  clearInterval(watch);
+  try {
+    await c.worker.kill('SIGTERM');
+  } finally {
+    clearInterval(watch);
+  }
   descendants(c.worker.pid).forEach((p) => seen.add(p.pid));
   assert.ok(seen.size > 0);
   await until(() => ![...seen].some(alive), 10_000);
