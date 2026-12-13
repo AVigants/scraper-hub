@@ -1,6 +1,6 @@
 //========== IMPORTS ==========
 import { spawn, type ChildProcess } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -120,6 +120,12 @@ async function killProfile(profile: string) {
 }
 
 async function launch(entry: Entry, headless: boolean): Promise<Launched> {
+  // chrome-launcher leaves the spawn 'error' event (ENOENT, EACCES) unhandled: that would kill the worker and strand the job. Fail it as a launch error instead.
+  try {
+    accessSync(CHROME_PATH, constants.X_OK);
+  } catch (e) {
+    throw new Error(`cannot launch the browser: ${(e as Error).message} (CHROME_PATH=${CHROME_PATH})`);
+  }
   const display = headless ? null : await xvfbDisplay();
   const profile = seedProfile();
   try {

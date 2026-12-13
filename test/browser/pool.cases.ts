@@ -139,3 +139,17 @@ test('the browser\'s first tab is never used or closed: each job gets a fresh ta
   await sleep(500);
   assert.deepEqual((await pages()).map((p) => p.id), [first.id], 'only the first tab is left: every job tab was closed');
 });
+
+test('a browser that cannot be spawned (CHROME_PATH missing or not executable) is a launch error: worker_error, re-queued free, 4 attempts, the worker survives', async () => {
+  const s = await t.site();
+  for (const path of ['/nonexistent/chromium', '/etc/hostname']) {
+    const c = await t.stack({ CHROME_PATH: path });
+    const job = await run(c, { engine: 'browser', url: s.url + uniq('/static') }, 60_000);
+    assert.equal(job.status, 'failed', path);
+    assert.equal(job.error.class, 'worker_error');
+    assert.match(job.error.message, /cannot launch the browser/);
+    assert.deepEqual(job.attempts.map((a: { outcome: string }) => a.outcome), ['worker_error', 'worker_error', 'worker_error', 'worker_error']);
+    assert.ok(alive(c.worker.pid), `the worker survives ${path}`);
+    assert.equal(descendants(c.worker.pid).length, 0, 'nothing was started');
+  }
+});
