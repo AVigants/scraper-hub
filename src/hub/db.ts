@@ -12,6 +12,7 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
     mkdirSync(dataDir, { recursive: true });
     super(join(dataDir, 'hub.db'));
     this.exec(`
+      PRAGMA busy_timeout = 5000; -- the key CLI runs against a live hub: wait for its write lock instead of failing at once
       PRAGMA journal_mode = WAL;
       PRAGMA foreign_keys = ON;
       CREATE TABLE IF NOT EXISTS clients (
