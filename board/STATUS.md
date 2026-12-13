@@ -6,7 +6,7 @@
 |---|---|---|---|---|---|---|
 | 00 | Scaffold | core | — | merged | 1 | QA r1 pass, tag slice-00 |
 | 01 | Tracer bullet (http engine) | core | 00 | merged | 1 | QA r1 pass, tag slice-01 |
-| 02 | Browser engine | worker | 01 | qa r3 | 3 | gate green 2ce1dfc; D1 fixed at the cause |
+| 02 | Browser engine | worker | 01 | qa r3 | 3 | gate green 4f26028; D1 at cause + AC-02.16 launch deadline |
 | 03 | Batches, lanes, long-poll | hub | 01 | merged | 1 | QA r1 pass, tag slice-03 |
 | 03b | Test stability (test-only) | tests | 03 | merged | 1 | QA r1 pass, tag slice-03b |
 | 04 | Cache + dedup | hub | 03 | merged | 2 | QA r2 pass, tag slice-04; lead fixed AC-04.9 QA test race |
