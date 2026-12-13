@@ -55,7 +55,12 @@ export async function startHub(dataDir: string, extra: Record<string, string> = 
 }
 
 export function key(dataDir: string, ...args: string[]) {
-  const r = spawnSync('node', [KEY_CLI, ...args], { env: childEnv(dataDir), encoding: 'utf8' });
+  // the CLI opens the hub's database with no busy timeout: while a running hub writes (a re-exam, a result) it can fail with "database is locked" (or fails for any other reason: a duplicate name takes 5 s to give up), so a failed run is tried again
+  let r = spawnSync('node', [KEY_CLI, ...args], { env: childEnv(dataDir), encoding: 'utf8' });
+  for (let i = 0; i < 20 && r.status !== 0; i++) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    r = spawnSync('node', [KEY_CLI, ...args], { env: childEnv(dataDir), encoding: 'utf8' });
+  }
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, key: r.stdout.match(/sh[kw]_\S+/)?.[0] };
 }
 
