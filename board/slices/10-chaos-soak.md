@@ -35,6 +35,9 @@ Show that the hub and workers lose nothing, double nothing and leave nothing stu
 Moving Ducky onto the hub (in `../ducky`, on Arthur's go), the Pi.
 
 ## Acceptance criteria
+
+> Arthur, 2026-12-14: no LIVE run yet. The slice merges with its `LIVE=1` ACs written but skipped; they run in one LIVE
+> pass at the very end, on Arthur's go. QA: a skipped LIVE AC is not a FAIL; check the test exists and skips cleanly.
 - **AC-10.1** Every scenario: 0 lost, 0 doubled, 0 stuck, 0 orphans; `npm run chaos` green 3 times in a row.
 - **AC-10.2** The checker catches real faults: with the lease sweeper disabled it reports stuck jobs; with result
   idempotency disabled it reports doubles (QA breaks each on purpose, then reverts).

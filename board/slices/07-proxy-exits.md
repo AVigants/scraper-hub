@@ -34,6 +34,9 @@ carry between jobs that share an exit and user agent, and never leak across cook
 Paid residential providers (exits stay pluggable), named sessions.
 
 ## Acceptance criteria
+
+> Arthur, 2026-12-14: no LIVE run yet. The slice merges with its `LIVE=1` ACs written but skipped; they run in one LIVE
+> pass at the very end, on Arthur's go. QA: a skipped LIVE AC is not a FAIL; check the test exists and skips cleanly.
 - **AC-07.1** The exits file loads `direct`, socks5, http with auth, and pool/country tags; a bad line fails startup
   with its line number; fleet shows each exit with its IP.
 - **AC-07.2** Browser jobs with `proxy: "<pool>"` go only through that pool (the shim logs the connection); `direct`

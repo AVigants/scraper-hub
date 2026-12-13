@@ -32,6 +32,9 @@ slow never slows dispatch and never loses rows.
 Grafana dashboards, BigQuery views, backfilling the alpha's data.
 
 ## Acceptance criteria
+
+> Arthur, 2026-12-14: no LIVE run yet. The slice merges with its `LIVE=1` ACs written but skipped; they run in one LIVE
+> pass at the very end, on Arthur's go. QA: a skipped LIVE AC is not a FAIL; check the test exists and skips cleanly.
 Every wait has a deadline (board/README.md "Time limits"): a test waits at most the time named here and fails at once
 when a worker or hub it depends on has exited.
 - **AC-08.1** BigQuery env unset → the outbox stays empty, no request leaves the machine (a fake on `BQ_API` gets

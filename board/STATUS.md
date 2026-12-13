@@ -1,5 +1,7 @@
 # Status
 
+⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
+
 ▶ Resumed 2026-12-13 evening. 03b merged; 02 and 04 resume on top of it.
 
 | # | Slice | Track | Depends on | Status | Round | Notes |
