@@ -156,30 +156,48 @@ test('lease route renews live attempts only and keeps a job running past LEASE_M
   assert.deepEqual(done.json.renewed, [], 'a finished attempt is not renewed');
 });
 
+// AC-01.8 runs on its own hub with a long lease: building and posting 5 MB must not race the 1.5 s lease of the shared hub,
+// and a failure here cannot leave a lost / re-queued job behind for the other tests' submitAndClaim.
+const bigHub = async (fn) => {
+  const h = await startHub({ env: { LEASE_MS: '60000', CLAIM_HOLD_MS: '300' } });
+  try {
+    const c = api(h.url, mkKey(h, 'client', 'c'));
+    const w = api(h.url, mkKey(h, 'worker', 'w'));
+    const id = (await c.submit(spec(url(++seq)))).json.id;
+    const got = await claim(w);
+    assert.equal(got.jobs[0].job.id, id);
+    await fn({ c, w, id, attempt: got.jobs[0].attempt_id });
+  } finally {
+    await h.stop();
+  }
+};
+
 test('AC-01.8 a 5 MB html result posted gzipped is stored and returned intact (sha256)', async () => {
-  const { id, attempt } = await submitAndClaim(W1);
   let html = '';
   let x = 12345;
   while (html.length < 5 * 1024 * 1024) { x = (x * 1103515245 + 12345) & 0x7fffffff; html += x.toString(36); }
   html = html.slice(0, 5 * 1024 * 1024) + 'é✓';
-  const body = JSON.stringify(result(attempt, { html }));
-  const wire = gzipSync(body);
-  assert.ok(wire.length < body.length);
-  const r = await W1.call('POST', '/v1/worker/result', wire, { 'content-encoding': 'gzip' });
-  assert.equal(r.status, 200, r.text.slice(0, 200));
-  assert.deepEqual(r.json, { applied: true });
-  const j = (await C.get(id)).json;
-  assert.equal(j.status, 'done');
-  assert.equal(sha256(j.result.html), sha256(html));
-  assert.equal(j.result.html.length, html.length);
+  await bigHub(async ({ c, w, id, attempt }) => {
+    const body = JSON.stringify(result(attempt, { html }));
+    const wire = gzipSync(body);
+    assert.ok(wire.length < body.length);
+    const r = await w.call('POST', '/v1/worker/result', wire, { 'content-encoding': 'gzip' });
+    assert.equal(r.status, 200, r.text.slice(0, 200));
+    assert.deepEqual(r.json, { applied: true });
+    const j = (await c.get(id)).json;
+    assert.equal(j.status, 'done');
+    assert.equal(sha256(j.result.html), sha256(html));
+    assert.equal(j.result.html.length, html.length);
+  });
 });
 
 test('AC-01.8 a 5 MB result posted plain (not gzipped) also works', async () => {
-  const { id, attempt } = await submitAndClaim(W1);
   const html = 'x'.repeat(5 * 1024 * 1024);
-  const r = await W1.call('POST', '/v1/worker/result', result(attempt, { html }));
-  assert.deepEqual(r.json, { applied: true });
-  assert.equal(sha256((await C.get(id)).json.result.html), sha256(html));
+  await bigHub(async ({ c, w, id, attempt }) => {
+    const r = await w.call('POST', '/v1/worker/result', result(attempt, { html }));
+    assert.deepEqual(r.json, { applied: true });
+    assert.equal(sha256((await c.get(id)).json.result.html), sha256(html));
+  });
 });
 
 test('result validation: bad bodies are 400 and change nothing; non-ISO scraped_at is refused', async () => {
