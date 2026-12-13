@@ -227,8 +227,11 @@ test('AC-00.8 plumbing: npm test script covers dist tests and test/qa mjs', () =
   for (const s of ['build', 'hub', 'worker', 'key']) assert.ok(pkg.scripts[s], s);
 });
 
-test('worker stub exits non-zero with "not built yet"', () => {
-  const r = spawnSync('node', [join(ROOT, 'dist/src/worker/main.js')], { encoding: 'utf8' });
+test('worker without HUB_URL exits non-zero and says so', () => {
+  const env = { ...process.env };
+  delete env.HUB_URL;
+  delete env.WORKER_KEY;
+  const r = spawnSync('node', [join(ROOT, 'dist/src/worker/main.js')], { encoding: 'utf8', env });
   assert.notEqual(r.status, 0);
-  assert.match(r.stderr + r.stdout, /not built yet/);
+  assert.match(r.stderr + r.stdout, /HUB_URL is required/);
 });
