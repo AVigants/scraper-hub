@@ -34,8 +34,9 @@ Grafana dashboards, BigQuery views, backfilling the alpha's data.
 ## Acceptance criteria
 - **AC-08.1** BigQuery env unset → the outbox stays empty, no request leaves the machine (a fake on `BQ_API` gets
   none), scraping works.
-- **AC-08.2** With the fake: 5 jobs (one retried once, one cached) → after one flush the fake holds 6 `attempts`
-  rows and 5 `jobs` rows; fields match the schema (site, worker, exit, exit IP, engine, outcome, HTTP status,
+- **AC-08.2** With the fake: 4 distinct jobs (one retried once) and a 5th ticket that repeats one of them from the
+  cache → after one flush the fake holds 5 `attempts` rows and 5 `jobs` rows (the cached one: `cached: true`, 0
+  attempts); fields match the schema (site, worker, exit, exit IP, engine, outcome, HTTP status,
   timings, bytes, worker sha, tags; ticket, lane, cached, attempts, ms from submit to finish).
 - **AC-08.3** Dataset and table creation requests carry DAY partitioning on `ts` and the clustering from the
   blueprint; a second boot creates nothing new.

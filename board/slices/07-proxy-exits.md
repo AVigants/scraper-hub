@@ -18,7 +18,7 @@ carry between jobs that share an exit and user agent, and never leak across cook
 - Pool selection on the hub: `any` (every exit), `direct`, `<pool>`, `<pool>:<country>`.
 - A dead exit → the job ends `worker_error: exit_dead` and is re-queued for free; the worker reports the exit down
   and the hub stops choosing it until a check finds it up.
-- Exam: per exit, an IP echo through that exit to a public URL earns `proxy:<pool>`.
+- Exam: per exit, the IP echo (`EXIT_IP_URL`) through that exit earns `proxy:<pool>`; tests point it at a local echo.
 - Tests use local SOCKS shims (port `../serp-api/test/socks-shim.js`); live Mullvad only in an opt-in `LIVE=1` test.
 
 ## Out of scope

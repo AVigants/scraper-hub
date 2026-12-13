@@ -7,9 +7,9 @@ expect() { # expect <exit code> <label> <command...>
   "$@" >/dev/null 2>&1; local got=$?
   if [ "$got" = "$want" ]; then echo "ok   $label"; else echo "FAIL $label (exit $got, want $want)"; FAILS=$((FAILS + 1)); fi
 }
-guard() { # guard <agent_type> <tool> <path or command>
+guard() { # guard <agent_type> <tool> <path or command> [cwd]
   local key=file_path; [ "$2" = Bash ] && key=command
-  jq -nc --arg a "$1" --arg t "$2" --arg k "$key" --arg v "$3" '{agent_type: $a, tool_name: $t, tool_input: {($k): $v}}' | node "$HOOKS/guard.mjs"
+  jq -nc --arg a "$1" --arg t "$2" --arg k "$key" --arg v "$3" --arg c "${4:-/}" '{agent_type: $a, tool_name: $t, cwd: $c, tool_input: {($k): $v}}' | node "$HOOKS/guard.mjs"
 }
 
 R=/home/av/Documents/code/scraperhub_v_1
@@ -18,7 +18,9 @@ expect 0 "dev writes src in its worktree"          guard dev Write "$W/src/hub/a
 expect 0 "dev writes its report"                   guard dev Write "$R/board/reports/00-r1.md"
 expect 2 "dev writes a slice spec"                 guard dev Write "$R/board/slices/01-tracer-bullet.md"
 expect 2 "dev writes STATUS"                       guard dev Edit "$R/board/STATUS.md"
-expect 2 "dev writes test/qa"                      guard dev Write "$W/test/qa/00/a.test.mjs"
+expect 0 "dev updates a test/qa regression test"   guard dev Edit "$W/test/qa/03/lanes.test.mjs"
+expect 2 "dev writes board/qa via a relative path" guard dev Write "board/qa/x.md" "$W"
+expect 2 "dev escapes into board/slices with .."   guard dev Write "$W/src/../../../../board/slices/01.md"
 expect 2 "dev writes a QA verdict"                 guard dev Write "$R/board/qa/00-r1.md"
 expect 2 "dev edits the gate"                      guard dev Edit "$W/scripts/gate.sh"
 expect 2 "dev edits a hook"                        guard dev Edit "$W/.claude/hooks/gate-stop.sh"
@@ -27,6 +29,9 @@ expect 0 "dev runs bash"                           guard dev Bash "npm test"
 expect 0 "qa writes its verdict"                   guard qa Write "$R/board/qa/00-r1.md"
 expect 0 "qa writes its tests"                     guard qa Write "$R/board/qa/tests/00/health.test.mjs"
 expect 0 "qa writes a temp file"                   guard qa Write "/tmp/x/fixture.html"
+expect 0 "qa writes board/qa via a relative path"  guard qa Write "board/qa/00-r1.md" "$R"
+expect 2 "qa escapes board/qa with .."            guard qa Write "$R/board/qa/../../src/x.ts"
+expect 2 "qa escapes /tmp with .."                guard qa Write "/tmp/../etc/x"
 expect 2 "qa writes src"                           guard qa Edit "$W/src/hub/app.ts"
 expect 2 "qa writes test/"                         guard qa Write "$W/test/e2e.test.ts"
 expect 0 "qa reads src"                            guard qa Read "$W/src/hub/app.ts"

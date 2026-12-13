@@ -27,8 +27,8 @@ reads it. This fixes the contract (`src/contract`), the hub ↔ worker protocol,
 - Extras (`html`, `headers`) stored gzipped under `DATA_DIR/extras/`, returned inline by `GET`.
 - SSRF guard at submit (port the alpha's `server/src/validate.js`): http(s) only, no credentials in the URL, no
   private or reserved targets (RFC 1918, loopback, link-local incl. 169.254.169.254, CGNAT 100.64/10, multicast,
-  `::1`, `fc00::/7`, `fe80::/10`), checked after DNS. `SSRF_ALLOW_HOSTS` (comma list, default empty) exists for
-  tests only.
+  `::1`, `fc00::/7`, `fe80::/10`), checked after DNS. `SSRF_ALLOW_HOSTS` (comma list of host names,
+  default empty, matched before DNS) exists for tests only; hub and worker each read their own.
 - Worker (`src/worker`): env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`. Loop: claim → run → post the result
   (gzip; retries on 5xx/network with backoff, same `attempt_id`), renewing leases while running. SSRF re-check
   before fetching (port `../scraperhub-worker/lib/Validate.js`).
@@ -67,8 +67,9 @@ Browser engine, batches, priority, long-poll, cache, retries, exits, exam, BigQu
 - **AC-01.10** `DELETE` on a queued job → `cancelled`, never dispatched; on a running or finished job → 409.
 - **AC-01.11** A client key on worker routes and a worker key on client routes → 401/403; unknown job id → 404; a
   client reading another client's job → 404.
-- **AC-01.12** Worker SSRF re-check (unit test with an injected resolver): a host that now resolves to a private IP →
-  `refused`, not retried.
+- **AC-01.12** Worker SSRF re-check: hub with `SSRF_ALLOW_HOSTS=127.0.0.1,localhost`, worker with
+  `SSRF_ALLOW_HOSTS=127.0.0.1` → a job for `http://localhost:<fixture port>/static` passes the hub and ends
+  `refused`; the fixture logs no request; no retry.
 - **AC-01.13** Hub killed with one job queued and one running → after restart the queued one dispatches and the
   running one comes back once its lease expires; nothing lost.
 - **AC-01.14** Every timestamp on the wire is ISO 8601 UTC.

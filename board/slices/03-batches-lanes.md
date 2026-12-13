@@ -53,6 +53,10 @@ Cache and dedup (04); exits, pacing, benches, retries (05); `no_capable_worker` 
   `b.gov.lv`; `shop.example.co.uk` → `example.co.uk`; `x.me.uk` → `x.me.uk`; an IP host stays the IP; the port is
   ignored; IDN → punycode.
 
+## Changes earlier behaviour
+- Slice 01's claim answered at once; now an idle claim waits up to `CLAIM_HOLD_MS`. Tests that call claim directly
+  expect the hold or set a small `CLAIM_HOLD_MS`.
+
 ## Traps
 - Pools and keep-alives fail on a trickle, not a burst: long-poll under a trickle (one job every 700 ms) must not
   lose a wake-up (test).

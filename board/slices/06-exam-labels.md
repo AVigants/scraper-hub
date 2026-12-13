@@ -41,14 +41,23 @@ Cloudflare / Turnstile exam tests (they need a public zone), proxy labels (07).
   `requires: ["x"]` → none misrouted; the `requires: ["x"]` jobs fail `no_capable_worker`.
 - **AC-06.5** A browser job while only the http-only worker is online → `failed` / `no_capable_worker` within 1 s;
   with the browser worker online but busy → it stays queued.
-- **AC-06.6** The browser starts failing after the exam (test hook) → `worker_error: browser_launch`; `browser` and
-  `headful` are removed at once; the job goes to another capable worker for free; a re-exam runs; labels come back
-  when it passes.
-- **AC-06.7** 5 `network` failures in a row across 3 sites → re-exam; failing static → no labels, exam jobs only.
+- **AC-06.6** The browser starts failing after the exam → `worker_error: browser_launch`; `browser` and `headful` are
+  removed at once; the job goes to another capable worker for free; a re-exam runs; labels come back when it
+  passes. *Check:* `CHROME_PATH` = a wrapper script that execs Chromium until a flag file exists, and a small
+  `BROWSER_IDLE_MS` so the next job relaunches.
+- **AC-06.7** 5 `network` failures in a row across 3 sites (closed ports on 127.0.0.1, 127.0.0.2, 127.0.0.3) → a
+  re-exam runs (fleet shows a new exam time).
 - **AC-06.8** A periodic or version-triggered re-exam keeps routing on the old labels until graded.
 - **AC-06.9** Right token → key; wrong token → 401; no `ENROLL_TOKEN` → 404; re-enrolling → the old key gets 401 and
   the new one works; a worker's own enrollment persists its key and survives a restart without enrolling again.
 - **AC-06.10** A normal job pointing at the hub's exam URL is refused by the worker (`refused`); exam jobs to it work.
+
+## Changes earlier behaviour
+- Declared labels are ignored and a fresh worker takes its exam first: tests that time a worker's first jobs start
+  timing after a warm-up job.
+- Jobs no online worker can run now fail `no_capable_worker` at submit: AC-03.8 (`requires: ["nope"]`) and AC-03.10
+  (a priority job nobody can take) need a capable worker that is busy (as in AC-06.5) to keep jobs queued, or assert
+  the new outcome.
 
 ## Traps
 - An alpha worker with a dead browser looked alive for 4 days while failing every job (X auth) → AC-06.3, AC-06.6.

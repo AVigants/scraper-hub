@@ -31,8 +31,8 @@ Serving a superset (a cached result with html for a request without it): `return
   attempt.
 - **AC-04.3** `max_age_s: 0` → a new scrape, stored; the next default submit hits the new result. `max_age_s: 1`
   against a 2 s old result → miss.
-- **AC-04.4** A result scraped at T is served to a default request until T + 86400 s and not after (fake clock or
-  injected now).
+- **AC-04.4** Age is per entry: with `max_age_s: 3`, a result scraped at T is served at T + 2 s and missed at
+  T + 4 s; the result that miss produces is then served for its own 3 s. A job without `max_age_s` stores 86400.
 - **AC-04.5** After `http_4xx`, `blocked` or `timeout`, an identical submit runs again. An accepted 404 is cached.
 - **AC-04.6** 10 identical submits while the first is queued → 10 tickets, exactly 1 attempt, all 10 `done` with the
   same result; also across two clients, each seeing only its own tickets.
@@ -43,6 +43,10 @@ Serving a superset (a cached result with html for a request without it): `return
 - **AC-04.9** With a tiny `RETENTION_HOURS`, old rows and extras files are deleted, the cache can't serve them, and
   queued or running jobs are untouched.
 - **AC-04.10** Client B gets 404 for client A's ticket ids, even when they share an execution.
+
+## Changes earlier behaviour
+- Identical specs now share one execution, and a repeat within `max_age_s` comes from the cache. Earlier tests that
+  submit identical specs and expect separate scrapes need unique URLs.
 
 ## Traps
 - The alpha's `force_refresh` evicted a good capture before it had a replacement → `max_age_s: 0` never deletes the

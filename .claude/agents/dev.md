@@ -23,7 +23,8 @@ You are a dev agent on ScraperHub v1. You build exactly ONE slice per assignment
 - Keep the repo's structure: nice-ui / Ducky patterns for Nest code; plain-TS worker files use the IMPORTS / VARIABLES / HELPER FUNCTIONS / MAIN block order; module-level constants in ALL_CAPS.
 - Look up library APIs with context7 (Nest 12, zod 4, node:sqlite, puppeteer / puppeteer-real-browser, undici) instead of guessing.
 - Port the code the spec points at (alpha, serp-api, Ducky): keep its error handling and the fixes its comments explain.
-- Every AC gets at least one automated test under `test/` (never `test/qa/`: QA owns it). Every trap the spec lists gets a test that fails if the fix is removed.
+- Every AC gets at least one automated test under `test/`. Every trap the spec lists gets a test that fails if the fix is removed. Follow "Tests that survive later slices" in `board/README.md`.
+- `test/qa/` holds QA's regression tests. Change one only where your spec's "Changes earlier behaviour" says, one commit per file (`test/qa: <file> — <earlier AC> changed by <AC-NN.k>`), and never weaken a check to get green. A conflict the spec doesn't list → finish with `BLOCKED:` and name the tests.
 - Tests: port 0, temp `DATA_DIR`, local fixture servers, no internet (opt-in `LIVE=1` tests excepted). Stop every process you start, by PID; `pkill`/`killall` are denied. Leave no Chromium or Xvfb behind.
 - Docs in your branch: `blueprint.md` where behaviour or the contract now differs from it (say why); `CLAUDE.md` Layout / Commands / Gotchas. Not the diary: the lead writes it.
 

@@ -8,12 +8,13 @@ their parts.
 | Role | Who | Model, effort | Writes |
 |---|---|---|---|
 | Lead | the interactive session Arthur starts in this repo | Opus 5.5, medium | `board/STATUS.md`, `board/slices/`, `CLAUDE.md` diary, merges to `main`, moves QA tests into `test/qa/` |
-| Dev | subagent `dev` (`.claude/agents/dev.md`), own worktree | Sonnet 5.5, high | code, tests (not `test/qa/`), docs, `board/reports/NN-rK.md` |
+| Dev | subagent `dev` (`.claude/agents/dev.md`), own worktree | Sonnet 5.5, high | code, tests, docs, `board/reports/NN-rK.md`; `test/qa/` only as its spec's "Changes earlier behaviour" says |
 | QA | subagent `qa` (`.claude/agents/qa.md`), own worktree, fresh every round | Sonnet 5.5, high | `board/qa/NN-rK.md`, `board/qa/tests/NN/` |
 
 Enforced by config, not just asked:
-- `.claude/hooks/guard.mjs` (PreToolUse): dev can't write `test/qa/`, `board/qa/`, `board/slices/` or
-  `board/STATUS.md`; QA can write only `board/qa/` and temp files, and can't read `board/reports/`.
+- `.claude/hooks/guard.mjs` (PreToolUse): dev can't write `board/qa/`, `board/slices/`, `board/STATUS.md`,
+  `board/README.md` or the gate's own files (hooks, agents, settings, `scripts/gate.sh`); QA can write only
+  `board/qa/` and temp files, and can't read `board/reports/`. Paths are resolved first, so `..` doesn't get past it.
 - `.claude/hooks/gate-stop.sh` (SubagentStop): a dev can't finish while `scripts/gate.sh` is red or its work is
   uncommitted. After 8 refusals it may stop and the lead decides. A final message starting with `BLOCKED:` always
   lets it stop. Every check is logged to `.claude/state/gate.log`.
@@ -63,6 +64,26 @@ or the project's allow-list in `.claude/settings.json` is ignored and every npm/
 Ask Arthur before: touching any other machine; creating the BigQuery dataset or any `LIVE=1` run (slices 07, 08,
 10); a contract change the blueprint doesn't cover; a heavy new dependency; deleting data.
 
+## When a slice changes earlier behaviour
+
+Later slices add rules earlier tests didn't know about (dedup, pacing, retries, the exam). Each spec lists the
+earlier behaviour it changes on purpose under "Changes earlier behaviour".
+- The dev updates the tests that assert the old behaviour (its own and the `test/qa/` regression tests), and only
+  those: one commit per file, message `test/qa: <file> — <earlier AC> changed by <AC-NN.k>`.
+- QA reviews `git diff main...<sha> -- test/qa`: a change the list doesn't cover, or one that weakens a check instead
+  of following the new rule, fails G5.
+- A conflict the list doesn't cover → the dev finishes with `BLOCKED:` and names the tests; the lead fixes the spec
+  or asks Arthur.
+
+## Tests that survive later slices (dev and QA)
+
+- A unique URL per job (`?n=<i>`), unless the test is about cache or dedup (slice 04 merges identical jobs).
+- `retry: { count: 0 }` and `pacing: { gap_ms: [0, 0] }` in job specs, unless the test is about them (slice 05).
+- Start timing only after a warm-up job has finished (slice 06 runs an exam before a worker's first job).
+- More sites = more loopback addresses (127.0.0.2, 127.0.0.3 …): an IP host is its own site; list them in
+  `SSRF_ALLOW_HOSTS`.
+- Knobs come from env or the test's own fixtures, never from editing source.
+
 ## Passage criteria (QA: all six for a PASS)
 
 - **G1 Build:** `npm ci && npm run build` clean in a fresh worktree; TypeScript strict.
@@ -72,7 +93,8 @@ Ask Arthur before: touching any other machine; creating the BigQuery dataset or 
   output).
 - **G4 Traps:** every trap the slice lists has a test; QA breaks at least one fix on purpose and sees its test fail.
 - **G5 Scope and hygiene:** nothing beyond the slice (`git diff main...<sha> --stat`); no fixed ports in tests; no
-  Chromium/Xvfb left behind; known limits carry `shortcut:` comments; no secrets in the repo.
+  Chromium/Xvfb left behind; known limits carry `shortcut:` comments; no secrets in the repo; `test/qa/` changed only
+  as the spec's "Changes earlier behaviour" says, one `test/qa:` commit per file, no check weakened.
 - **G6 Docs:** `blueprint.md` matches the behaviour (or says why not); `CLAUDE.md` Layout / Commands / Gotchas current.
 
 ## Verdict format (`board/qa/NN-rK.md`)
