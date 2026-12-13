@@ -11,7 +11,7 @@ after(async () => {
 });
 
 test('AC-02.12 worker_error: re-queued for free, at most 3 times per job, then failed', async () => {
-  const c = await setup(dir, { SSRF_ALLOW_HOSTS: '127.0.0.1' });
+  const c = await setup(dir, { SSRF_ALLOW_HOSTS: '127.0.0.1', CLAIM_HOLD_MS: '200' });
   hubs.push(c.hub);
   const { id } = await (await c.submit({ url: 'http://127.0.0.1/p?n=1', engine: 'browser', retry: { count: 0 } })).json();
   const crash = async () => {

@@ -127,6 +127,9 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
           this.db.prepare('UPDATE attempts SET finished_at = ?, outcome = ?, http_status = ?, error = ? WHERE id = ?').run(new Date().toISOString(), msg.outcome, msg.http_status, msg.error, attempt.id);
           this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(attempt.job_id);
         });
+        const j = this.db.prepare('SELECT lane, site, labels, spec FROM jobs WHERE id = ?').get(attempt.job_id) as { lane: string; site: string | null; labels: string | null; spec: string };
+        this.queues.add(attempt.job_id, j.lane, j.site ?? site((JSON.parse(j.spec) as JobSpec).url), j.labels ? j.labels.split(',') : labelsOf(JSON.parse(j.spec) as JobSpec));
+        this.queues.queued();
         return { applied: true };
       }
     }
