@@ -63,6 +63,7 @@ async function stubJob(c: Ctx, url: string, extra: object = {}) {
   return c.wait(id);
 }
 const unsent = (c: Ctx) => outbox(c.hub.dataDir).filter((r) => !r.sent_at && !r.failed);
+const settled = (c: Ctx) => until('the hub to mark every row sent', () => unsent(c).length === 0, 700);
 const insertAlls = (f: FakeBq) => f.requests.filter((r) => r.path.endsWith('/insertAll'));
 // Nothing secret in what the hub logged, stored or sent.
 function noSecrets(f: FakeBq, c: Ctx, more: string[] = []) {
@@ -147,6 +148,7 @@ test('AC-08.2 + AC-08.3 attempts, jobs and the tables: 4 jobs (one retried) + a 
   assert.equal(byTicket.get(ids[0])!.tags, '{"run":"a","kind":"first"}');
 
   // every row went out once, under its outbox id; nothing is left unsent or failed
+  await settled(c);
   const box = outbox(c.hub.dataDir);
   assert.equal(box.length, 10);
   assert.ok(box.every((r) => r.sent_at && !r.failed));
@@ -201,7 +203,7 @@ for (const mode of ['500', 'hang'] as const) {
     const sentIds = f.insertCalls.flatMap((x) => x.ids);
     assert.equal(new Set(sentIds).size, sentIds.length, 'an id was sent twice');
     assert.deepEqual([...failedIds].sort(), [...sentIds].sort(), 'the retries used other ids');
-    assert.equal(unsent(c).length, 0);
+    await settled(c);
     const calls = f.insertCalls.length;
     await new Promise((r) => setTimeout(r, 2 * FLUSH_MS + 100));
     assert.equal(f.insertCalls.length, calls, 'a sent row was sent again');
@@ -285,7 +287,7 @@ test('AC-08.8 a hub killed with unsent rows sends them after the restart, under 
   hubs.push(again);
   await until('every row, within 2 flush intervals of the restart', () => f.inserted.attempts.length === 3 && f.inserted.jobs.length === 3, 2 * FLUSH_MS + 700);
   assert.deepEqual([...f.inserted.attempts, ...f.inserted.jobs].map((r) => r.insertId).sort(), before.map((r) => String(r.id)).sort());
-  assert.ok(outbox(c.hub.dataDir).every((r) => r.sent_at));
+  await until('the hub to mark every row sent', () => outbox(c.hub.dataDir).every((r) => r.sent_at), 700);
 });
 
 test('AC-08.9 a service-account key: a signed JWT gets a token; no key, token or cookie is logged, stored or exported', { timeout: 3000 }, async () => {
@@ -326,7 +328,7 @@ test('AC-08.9 after a 401 the token is refreshed once and the insert is retried'
   const sent = insertAlls(f).slice(calls);
   assert.equal(sent.length, 3, 'a 401, its retry, and the jobs table');
   assert.deepEqual(sent[0].body.rows.map((r: any) => r.insertId), sent[1].body.rows.map((r: any) => r.insertId));
-  assert.equal(unsent(c).length, 0);
+  await settled(c);
   noSecrets(f, c);
 });
 
