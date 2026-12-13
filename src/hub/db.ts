@@ -93,6 +93,36 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
       CREATE INDEX IF NOT EXISTS jobs_finished ON jobs (finished_at);
       CREATE INDEX IF NOT EXISTS results_identity ON results (identity, id);
     `);
+    // Slice 05: which exit ran an attempt, the exits workers report, the ledger per (exit IP, site), host rules.
+    const acols = (this.prepare('PRAGMA table_info(attempts)').all() as { name: string }[]).map((c) => c.name);
+    for (const c of ['exit_name', 'exit_ip']) if (!acols.includes(c)) this.exec(`ALTER TABLE attempts ADD COLUMN ${c} TEXT`);
+    this.exec(`
+      CREATE TABLE IF NOT EXISTS exits (
+        worker_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        pool TEXT NOT NULL,
+        country TEXT,
+        public_ip TEXT,
+        checked_at TEXT NOT NULL,
+        PRIMARY KEY (worker_id, name)
+      );
+      CREATE TABLE IF NOT EXISTS ledger (
+        exit_ip TEXT NOT NULL,
+        site TEXT NOT NULL,
+        ok INTEGER NOT NULL DEFAULT 0,
+        fail INTEGER NOT NULL DEFAULT 0,
+        streak INTEGER NOT NULL DEFAULT 0,
+        benched_until TEXT,
+        last_at TEXT NOT NULL,
+        PRIMARY KEY (exit_ip, site)
+      );
+      CREATE TABLE IF NOT EXISTS hosts (
+        site TEXT PRIMARY KEY,
+        gap_floor_ms INTEGER NOT NULL DEFAULT 0,
+        max_parallel INTEGER NOT NULL DEFAULT 1,
+        note TEXT
+      );
+    `);
     this.exec(`
       CREATE INDEX IF NOT EXISTS jobs_batch ON jobs (batch_id, id);
       CREATE INDEX IF NOT EXISTS jobs_lane_status ON jobs (lane, status);

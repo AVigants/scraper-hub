@@ -8,7 +8,8 @@ export const LANES = ['exam', 'priority', 'bulk'] as const;
 export const labelsOf = (spec: Pick<JobSpec, 'engine' | 'requires'>) => [...new Set([spec.engine, ...spec.requires])].sort();
 
 // One FIFO per (lane, site, labels): claim looks at each queue's head once, never at the jobs behind it.
-type Q = { ids: string[]; head: number; live: number; labels: string[]; lane: string; key: string };
+type Q = { ids: string[]; head: number; live: number; labels: string[]; lane: string; key: string; site: string };
+const SCAN = 16; // live jobs looked at per queue per pick (a retry may be barred from this worker's exits; the ones behind it are not)
 
 // In-memory state rebuilt from SQLite at boot: the queued jobs by (lane, site), plus the wake-ups for jobs finishing.
 @Injectable()
@@ -37,7 +38,7 @@ export class Queues implements OnModuleDestroy {
     const key = `${site}\0${labels.join(',')}`;
     const queues = this.lanes.get(lane)!;
     let q = queues.get(key);
-    if (!q) queues.set(key, (q = { ids: [], head: 0, live: 0, labels, lane, key }));
+    if (!q) queues.set(key, (q = { ids: [], head: 0, live: 0, labels, lane, key, site }));
     let lo = q.head;
     if (q.ids.length && id < q.ids[q.ids.length - 1]) {
       let hi = q.ids.length;
@@ -71,28 +72,48 @@ export class Queues implements OnModuleDestroy {
     return q.ids[q.head];
   }
 
-  // Up to n ids for a worker holding `labels`: lanes in order, inside a lane the queue with the oldest head.
+  // Up to n jobs for a worker holding `labels`: lanes in order, inside a lane the queue whose first acceptable job is oldest.
+  // `open(site)` says whether the worker has an exit that may start on the site now (once per queue: a gated site costs one check, however
+  // many jobs wait); `pick(x, id)` chooses the exit for one job (it may refuse: a retry barred from this worker's IPs; no I/O: it runs for
+  // many queues per claim); `commit(id, p, site)` reserves it, for the one job that is taken.
   // shortcut: scans every queue of the lane per pick (O(sites), not O(jobs)); keep a heap by head if sites reach the tens of thousands.
-  take(labels: ReadonlySet<string>, n: number): string[] {
-    const out: string[] = [];
+  take<X, P>(labels: ReadonlySet<string>, n: number, gate: { open: (site: string) => X | undefined; pick: (x: X, id: string) => P | undefined; commit: (id: string, p: P, site: string) => void }): { id: string; p: P }[] {
+    const out: { id: string; p: P }[] = [];
     while (out.length < n) {
-      let best: Q | undefined;
-      let bestId = '';
+      let best: { q: Q; id: string; p: P } | undefined;
       for (const lane of LANES) {
         for (const q of this.lanes.get(lane)!.values()) {
           if (!q.labels.every((l) => labels.has(l))) continue;
-          const id = this.peek(q);
-          if (id !== undefined && (!best || id < bestId)) (best = q, (bestId = id));
+          const first = this.peek(q);
+          if (first === undefined || (best && first >= best.id)) continue; // nothing here can beat what we have
+          const x = gate.open(q.site);
+          if (x === undefined) continue;
+          for (let i = q.head, seen = 0; i < q.ids.length && seen < SCAN; i++) {
+            const id = q.ids[i];
+            if (this.byId.get(id) !== q) continue;
+            seen++;
+            if (best && id >= best.id) break;
+            const p = gate.pick(x, id);
+            if (p !== undefined) {
+              best = { q, id, p };
+              break;
+            }
+          }
         }
         if (best) break;
       }
       if (!best) break;
-      best.head++;
-      this.byId.delete(bestId);
-      this.drop(best);
-      out.push(bestId);
+      this.byId.delete(best.id);
+      this.drop(best.q);
+      gate.commit(best.id, best.p, best.q.site);
+      out.push({ id: best.id, p: best.p });
     }
     return out;
+  }
+
+  // Jobs waiting, per lane.
+  depth() {
+    return Object.fromEntries(LANES.map((l) => [l, [...this.lanes.get(l)!.values()].reduce((a, q) => a + q.live, 0)]));
   }
 
   // Listeners run after something was queued (new job, job back from an expired lease): held claims look again.

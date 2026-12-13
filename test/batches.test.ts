@@ -9,7 +9,7 @@ const dirs: string[] = [];
 const hubs: Hub[] = [];
 const dir = () => dirs[dirs.push(tempDir()) - 1];
 let n = 0;
-const job = (extra: object = {}, host = '127.0.0.1'): any => ({ url: `http://${host}/p?n=${++n}`, engine: 'http', ...extra });
+const job = (extra: object = {}, host = '127.0.0.1'): any => ({ url: `http://${host}/p?n=${++n}`, engine: 'http', retry: { count: 0 }, pacing: { gap_ms: [0, 0] }, ...extra });
 // Raw claims and results by hand, so no fetch ever happens; a short hold keeps empty claims quick.
 const make = async (extra: Record<string, string> = {}): Promise<Ctx> => {
   const ctx = await setup(dir(), { SSRF_ALLOW_HOSTS: '127.0.0.1', CLAIM_HOLD_MS: '200', ...extra });

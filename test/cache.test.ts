@@ -14,7 +14,7 @@ const sites: Site[] = [];
 const dir = () => dirs[dirs.push(tempDir()) - 1];
 let n = 0;
 const url = (k = ++n) => `http://127.0.0.1/p?n=${k}`;
-const job = (extra: object = {}, u = url()): any => ({ url: u, engine: 'http', ...extra });
+const job = (extra: object = {}, u = url()): any => ({ url: u, engine: 'http', retry: { count: 0 }, pacing: { gap_ms: [0, 0] }, ...extra });
 // Raw claims and results by hand; a short hold keeps empty claims quick.
 const make = async (extra: Record<string, string> = {}): Promise<Ctx> => {
   const c = await setup(dir(), { SSRF_ALLOW_HOSTS: '127.0.0.1', CLAIM_HOLD_MS: '200', ...extra });

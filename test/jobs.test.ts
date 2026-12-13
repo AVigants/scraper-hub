@@ -11,6 +11,8 @@ const hubs: Hub[] = [];
 const dir = () => dirs[dirs.push(tempDir()) - 1];
 let n = 0;
 const url = (host = '127.0.0.1') => `http://${host}/p?n=${++n}`;
+// No retry and no pacing gap: these tests claim and finish jobs by hand (slice 05 would otherwise retry them or hold the next claim for 1-3 s).
+const fast = (extra: object = {}) => ({ url: url(), engine: 'http', retry: { count: 0 }, pacing: { gap_ms: [0, 0] }, ...extra });
 // Hub with 127.0.0.1 allowed (these tests never fetch anything: raw claims and results by hand).
 const make = async (extra: Record<string, string> = {}): Promise<Ctx> => {
   const ctx = await setup(dir(), { SSRF_ALLOW_HOSTS: '127.0.0.1', CLAIM_HOLD_MS: '200', ...extra });
@@ -72,7 +74,7 @@ test('AC-01.2 GET shows the stored spec with the defaults filled in; ids are ULI
 
 test('AC-01.3/01.14 claim → result: job done, every timestamp ISO UTC, worker name from the key, extras stored gzipped', async () => {
   const c = await make();
-  const { id } = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const { id } = await (await c.submit(fast())).json();
   const claim = await c.claim(1);
   assert.equal(claim.jobs.length, 1);
   assert.equal(claim.jobs[0].job.id, id);
@@ -91,7 +93,7 @@ test('AC-01.3/01.14 claim → result: job done, every timestamp ISO UTC, worker 
   const extras = readdirSync(join(c.hub.dataDir, 'extras'));
   assert.deepEqual(extras.map((f) => f.endsWith('.json.gz')), [true]);
   // a locale-formatted date is refused on the wire
-  const next = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const next = await (await c.submit(fast())).json();
   const att = (await c.claim(1)).jobs[0];
   const bad = await c.post('/v1/worker/result', { attempt_id: att.attempt_id, outcome: 'ok', scraped_at: '7/30/2026, 5:16:36 PM' });
   assert.equal(bad.status, 400);
@@ -100,10 +102,10 @@ test('AC-01.3/01.14 claim → result: job done, every timestamp ISO UTC, worker 
 
 test('dispatch v0: oldest first, only engines the worker declares, never more than free', async () => {
   const c = await make();
-  const browser = await (await c.submit({ url: url(), engine: 'browser' })).json();
-  const h1 = await (await c.submit({ url: url(), engine: 'http' })).json();
-  const h2 = await (await c.submit({ url: url(), engine: 'http' })).json();
-  const h3 = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const browser = await (await c.submit(fast({ engine: 'browser' }))).json();
+  const h1 = await (await c.submit(fast())).json();
+  const h2 = await (await c.submit(fast())).json();
+  const h3 = await (await c.submit(fast())).json();
   assert.deepEqual((await c.claim(0)).jobs, []);
   assert.deepEqual((await c.claim(1, [])).jobs, []);
   const first = await c.claim(2, ['http']);
@@ -115,7 +117,7 @@ test('dispatch v0: oldest first, only engines the worker declares, never more th
 
 test('AC-01.7 the same result twice → applied:false, job unchanged; a stale attempt after re-dispatch → applied:false', async () => {
   const c = await make({ LEASE_MS: '800' });
-  const { id } = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const { id } = await (await c.submit(fast())).json();
   const a1 = (await c.claim(1)).jobs[0].attempt_id;
   assert.deepEqual(await c.result(a1), { applied: true });
   const before = await (await c.get(id)).json();
@@ -124,7 +126,7 @@ test('AC-01.7 the same result twice → applied:false, job unchanged; a stale at
   assert.deepEqual(await c.result('01NOSUCHATTEMPT0000000000'), { applied: false });
 
   // lease expires → job back in the queue → a second attempt; the first one's late result changes nothing
-  const second = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const second = await (await c.submit(fast())).json();
   const old = (await c.claim(1)).jobs[0].attempt_id;
   await c.waitFor(second.id, (j) => j.status === 'queued', 5000);
   assert.deepEqual(await c.result(old), { applied: false }, 'result for a lost attempt');
@@ -141,7 +143,7 @@ test('AC-01.7 the same result twice → applied:false, job unchanged; a stale at
 test('AC-01.7 a worker cannot post a result for another worker\'s attempt', async () => {
   const c = await make();
   const other = key(c.hub.dataDir, 'worker', 'w2').key!;
-  await c.submit({ url: url(), engine: 'http' });
+  await c.submit(fast());
   const att = (await c.claim(1)).jobs[0].attempt_id;
   const res = await c.post('/v1/worker/result', { attempt_id: att, outcome: 'ok', scraped_at: new Date().toISOString() }, { key: other });
   assert.deepEqual(await res.json(), { applied: false });
@@ -149,7 +151,7 @@ test('AC-01.7 a worker cannot post a result for another worker\'s attempt', asyn
 
 test('AC-01.8 a 5 MB html result posted gzipped is stored and returned intact', async () => {
   const c = await make();
-  const { id } = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const { id } = await (await c.submit(fast())).json();
   const att = (await c.claim(1)).jobs[0].attempt_id;
   const html = randomBytes(3.75 * 1024 * 1024).toString('base64'); // 5 MB of text, poorly compressible
   assert.equal(html.length, 5 * 1024 * 1024);
@@ -160,7 +162,7 @@ test('AC-01.8 a 5 MB html result posted gzipped is stored and returned intact', 
 
 test('lease renewal keeps a job running past LEASE_MS; without it the job comes back with the attempt lost', async () => {
   const c = await make({ LEASE_MS: '900' });
-  const { id } = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const { id } = await (await c.submit(fast())).json();
   const att = (await c.claim(1)).jobs[0].attempt_id;
   for (let i = 0; i < 6; i++) {
     await sleep(350);
@@ -174,14 +176,14 @@ test('lease renewal keeps a job running past LEASE_MS; without it the job comes 
 
 test('AC-01.10 DELETE: queued → cancelled and never dispatched; running or finished → 409', async () => {
   const c = await make();
-  const q = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const q = await (await c.submit(fast())).json();
   const del = await c.del(q.id);
   assert.equal(del.status, 200);
   assert.equal((await (await c.get(q.id)).json()).status, 'cancelled');
   assert.deepEqual((await c.claim(5)).jobs, []);
   assert.equal((await c.del(q.id)).status, 409);
 
-  const r = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const r = await (await c.submit(fast())).json();
   const att = (await c.claim(1)).jobs[0].attempt_id;
   assert.equal((await c.del(r.id)).status, 409);
   assert.equal((await (await c.get(r.id)).json()).status, 'running');
@@ -193,13 +195,13 @@ test('AC-01.10 DELETE: queued → cancelled and never dispatched; running or fin
 test('AC-01.11 key kinds, unknown ids and other clients\' jobs', async () => {
   const c = await make();
   const other = key(c.hub.dataDir, 'client', 'other').key!;
-  const { id } = await (await c.submit({ url: url(), engine: 'http' })).json();
+  const { id } = await (await c.submit(fast())).json();
   const body = { free: 1, labels: ['http'], version: 'x' };
   assert.equal((await c.post('/v1/worker/claim', body, { key: c.clientKey })).status, 403);
   assert.equal((await c.post('/v1/worker/claim', body, { key: 'nope' })).status, 401);
   assert.equal((await fetch(c.hub.url + '/v1/worker/claim', { method: 'POST' })).status, 401);
   assert.equal((await c.get(id, c.workerKey)).status, 403);
-  assert.equal((await c.submit({ url: url(), engine: 'http' }, c.workerKey)).status, 403);
+  assert.equal((await c.submit(fast(), c.workerKey)).status, 403);
   assert.equal((await c.del(id, c.workerKey)).status, 403);
   assert.equal((await c.get(id, 'nope')).status, 401);
   assert.equal((await c.get('01ARZ3NDEKTSV4RRFFQ69G5FAV')).status, 404);
@@ -214,8 +216,8 @@ test('AC-01.13 hub killed (SIGKILL) with one job queued and one running: nothing
   const h1 = await startHub(d, { LEASE_MS: '1500', SSRF_ALLOW_HOSTS: '127.0.0.1' });
   hubs.push(h1);
   const c1 = bind(h1, d);
-  const a = await (await c1.submit({ url: url(), engine: 'http' })).json();
-  const b = await (await c1.submit({ url: url(), engine: 'http' })).json();
+  const a = await (await c1.submit(fast())).json();
+  const b = await (await c1.submit(fast())).json();
   const running = (await c1.claim(1)).jobs[0];
   assert.equal(running.job.id, a.id);
   process.kill(h1.pid, 'SIGKILL');

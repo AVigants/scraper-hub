@@ -51,11 +51,13 @@ src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), 
                 @CurrentClient(), @CurrentWorker()), controllers.ts (jobs + worker routes), jobs.service.ts (submit / get / cancel),
                 queues.service.ts (in-memory queues per (lane, site, labels), rebuilt from SQLite at boot; finish wake-ups),
                 executions.service.ts (cache read, in-flight dedup: joined tickets, promote on cancel / deadline, retention),
-                dispatch.service.ts (claim with long-poll, lease, idempotent result, sweeper: expired leases + deadlines), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
-src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim → run → post result with retries, lease renewal), http-engine.ts (fetch, classification),
+                dispatch.service.ts (claim with long-poll + exit choice + gap wake-up timer, lease, idempotent result + retries, sweeper: expired leases + deadlines),
+                exits.service.ts (exits workers report, online workers, `verdict()`: is an exit left for a site), pacing.service.ts (ledger / bench, host rules, gap + in-flight per (exit IP, site)),
+                fleet.controller.ts (GET /v1/fleet, /v1/hosts/:site), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
+src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim → run → post result with retries, lease renewal), exits.ts (the exit list, public-IP echo checks), http-engine.ts (fetch, classification),
                 browsers.ts (puppeteer-real-browser pool by (exit, headless), own Xvfb, idle close, kill by PID), browser-engine.ts (the browser job pipeline)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
-                helpers/api.ts (hub + keys + request helpers), helpers/proxy.ts (502 fault proxy), helpers/stack.ts (hub + worker + sites; checks no Chromium / Xvfb is left),
+                helpers/api.ts (hub + keys + request helpers), helpers/fleet.ts (IP echo, workers with their own IP, fleet polling, stub claims with exits), helpers/proxy.ts (502 fault proxy), helpers/stack.ts (hub + worker + sites; checks no Chromium / Xvfb is left),
                 helpers/procs.ts (/proc: a worker's browsers, Xvfb, display), fixtures/site.ts (local fixture site, incl. JS / challenge / hang pages),
                 bench/ (timing benchmarks, run alone after the rest), browser/ (`*.chromium.ts`: every Chromium test, one process, run alone before the benchmarks), qa/ (QA's regression .test.mjs, run by npm test)
 ```
@@ -84,6 +86,11 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
   (dead → fail at once) and a `LAUNCH_TIMEOUT_MS` deadline. Test stacks (`makeStack`) set `ctx.dead`: `waitFor` fails naming the worker's exit
   instead of waiting out its own timeout. A test that runs a launch-failure case sets `LAUNCH_TIMEOUT_MS` low and a `{ timeout }` ≤ 3× its measured time.
 - rebrowser-puppeteer never calls `Runtime.enable`: `page.on('console' | 'pageerror')` is silent, use a CDP session.
+- Exits (slice 05): ledger, pacing and `max_parallel` key on the exit's public IP, from the worker's IP echo (`EXIT_IP_URL`). Test workers point it at a closed port
+  (`startWorker` default: no IP, so every worker is its own identity) or at `startEcho`. The hub test helper and the QA harnesses start hubs with
+  `MAX_PARALLEL=64` and `BENCH_MS=1` (one fixture site takes many jobs at once and many blocks); `test/exits.test.ts` sets them back.
+  A stub claim without `exits` is one `direct` exit without IP. 3 blocks in a row bench an IP on a site for `BENCH_MS`; a new job for a site benched on every
+  online exit fails `no_capable_worker` at submit. Pacing tests use gaps ≥ 1 s and check starts at the fixture (`site.times`).
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

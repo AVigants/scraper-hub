@@ -3,15 +3,19 @@ import { type ClaimRequest, type JobSpec, type WorkerResult, site, ulid } from '
 import { config } from './config.js';
 import { Db } from './db.js';
 import { Executions } from './executions.service.js';
+import { Exits, type Slot } from './exits.service.js';
 import { writeExtras } from './extras.js';
+import { Pacing } from './pacing.service.js';
 import { labelsOf, Queues } from './queues.service.js';
 import { type WorkerRow, WorkersService } from './workers.service.js';
 
 const EXTRA_KEYS = ['html', 'headers', 'cookies', 'console'] as const;
 const MAX_WORKER_ERRORS = 3; // free re-runs per job; the next worker_error fails it
+const NEVER_RETRIED = new Set(['http_4xx', 'script_error', 'refused']); // even when the job's retry.on lists them: the caller's problem, not the exit's
 
-type Claimed = { attempt_id: string; job: { id: string; spec: unknown } }[];
-type Waiter = { worker: WorkerRow; free: number; labels: Set<string>; fire: (jobs: Claimed) => void; fail: (e: Error) => void };
+type Claimed = { attempt_id: string; job: { id: string; spec: unknown }; exit: { name: string; pool: string; country: string | null; public_ip: string | null } }[];
+type Claimer = { worker: WorkerRow; free: number; labels: Set<string>; exits: Slot[]; wakeAt: number }; // wakeAt: when a gated site opens for this claim
+type Waiter = Claimer & { fire: (jobs: Claimed) => void; fail: (e: Error) => void };
 
 // Worker side of the hub: claim (lanes → sites, long-poll), leases, results, and the sweeper that frees expired leases and overdue jobs.
 @Injectable()
@@ -20,15 +24,27 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   private readonly leaseMs = config().leaseMs;
   private readonly holdMs = config().claimHoldMs;
   private readonly waiters = new Set<Waiter>(); // held claims
+  private wake?: NodeJS.Timeout;
   private closing = false;
+  // Jobs that were blocked on an exit IP: the IPs their retries must avoid (rebuilt from the attempts at boot).
+  private readonly tried = new Map<string, Set<string>>();
 
   constructor(
     private readonly db: Db,
     private readonly workers: WorkersService,
     private readonly queues: Queues,
     private readonly exec: Executions,
+    private readonly exits: Exits,
+    private readonly pacing: Pacing,
   ) {
     queues.onQueued(() => this.flush());
+    pacing.onChange(() => this.flush());
+    for (const r of db.prepare("SELECT a.job_id, a.exit_ip FROM attempts a JOIN jobs j ON j.id = a.job_id WHERE a.outcome = 'blocked' AND a.exit_ip IS NOT NULL AND j.status IN ('queued', 'running')").all() as { job_id: string; exit_ip: string }[]) this.tryOut(r.job_id, r.exit_ip);
+  }
+
+  private tryOut(id: string, ip: string) {
+    const set = this.tried.get(id) ?? new Set<string>();
+    this.tried.set(id, set.add(ip));
   }
 
   // The sweep also runs at boot: a restart finds jobs whose lease already ran out and puts them back.
@@ -41,6 +57,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   // A stopping hub answers held claims with 503 at once: the server can't close while they hang, and the worker should see an error.
   onModuleDestroy() {
     clearInterval(this.timer);
+    clearTimeout(this.wake);
     this.closing = true;
     for (const w of [...this.waiters]) w.fail(new ServiceUnavailableException('hub is shutting down'));
   }
@@ -53,7 +70,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   // Taking and registering the waiter happen in one tick, so a job queued in between cannot be missed.
   claim(worker: WorkerRow, req: ClaimRequest, signal: AbortSignal): Promise<{ lease_ms: number; jobs: Claimed }> {
     this.workers.declare(worker.id, req.labels, req.version);
-    const w = { worker, free: req.free, labels: new Set(req.labels) };
+    const w: Claimer = { worker, free: req.free, labels: new Set(req.labels), exits: this.exits.update(worker, req.exits), wakeAt: Infinity };
     const reply = (jobs: Claimed) => ({ lease_ms: this.leaseMs, jobs });
     const jobs = this.take(w);
     const hold = Math.min(req.hold_ms ?? this.holdMs, this.holdMs);
@@ -64,32 +81,58 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       const timer = setTimeout(() => waiter.fire([]), hold);
       signal.addEventListener('abort', () => waiter.fire([]), { once: true }); // the worker hung up: it must not take a job it will never see
       this.waiters.add(waiter);
+      this.rearm();
     });
   }
 
-  // Queue → running, one transaction: the attempt row, the lease, the job's spec for the worker.
-  private take(w: { worker: WorkerRow; free: number; labels: Set<string> }): Claimed {
-    const ids = w.free > 0 ? this.queues.take(w.labels, w.free) : [];
-    const jobs: Claimed = [];
-    if (!ids.length) return jobs;
-    this.db.tx(() => {
-      for (const id of ids) {
+  // Queue → running, one transaction: the attempt row, the lease, the job's spec for the worker. The exit is the hub's choice:
+  // the worker's exit that is past its gap on the site, under max_parallel, not benched there, and not one this job was blocked on.
+  private take(w: Claimer): Claimed {
+    if (w.free <= 0) return [];
+    w.wakeAt = Infinity;
+    const now = Date.now();
+    const picked = this.queues.take<Slot[], { slot: Slot; spec?: string }>(w.labels, w.free, {
+      open: (s) => {
+        const open: Slot[] = [];
+        for (const e of w.exits) {
+          const at = this.pacing.opensAt(e.ip, s, now);
+          if (at <= now) open.push(e);
+          else if (at < Infinity) w.wakeAt = Math.min(w.wakeAt, at);
+        }
+        return open.length ? open : undefined;
+      },
+      pick: (open, id) => {
+        const tried = this.tried.get(id);
+        const ok = tried ? open.filter((e) => !tried.has(e.ip)) : open;
+        return ok.length ? { slot: ok[0] } : undefined;
+      },
+      commit: (id, p, s) => {
         const row = this.db.prepare('SELECT spec FROM jobs WHERE id = ?').get(id) as { spec: string } | undefined;
-        if (!row) continue;
+        if (!row) return; // gone (retention): nothing to start
+        p.spec = row.spec;
+        this.pacing.start(p.slot.ip, s, now, (JSON.parse(row.spec) as JobSpec).pacing.gap_ms);
+      },
+    });
+    const jobs: Claimed = [];
+    if (!picked.length) return jobs;
+    this.db.tx(() => {
+      for (const { id, p } of picked) {
+        if (!p.spec) continue;
         const attemptId = ulid();
-        const now = new Date().toISOString();
+        const at = new Date().toISOString();
         const n = (this.db.prepare('SELECT COUNT(*) AS c FROM attempts WHERE job_id = ?').get(id) as { c: number }).c + 1;
-        this.db.prepare('INSERT INTO attempts (id, job_id, n, worker_id, started_at) VALUES (?, ?, ?, ?, ?)').run(attemptId, id, n, w.worker.id, now);
+        this.db.prepare('INSERT INTO attempts (id, job_id, n, worker_id, started_at, exit_name, exit_ip) VALUES (?, ?, ?, ?, ?, ?, ?)').run(attemptId, id, n, w.worker.id, at, p.slot.name, p.slot.ip);
         this.db.prepare("UPDATE jobs SET status = 'running', attempt_id = ?, lease_until = ? WHERE id = ?").run(attemptId, this.leaseUntil(), id);
         this.exec.mirror(id, 'queued', 'running');
-        jobs.push({ attempt_id: attemptId, job: { id, spec: JSON.parse(row.spec) } });
+        const { ip: _ip, ...exit } = p.slot;
+        jobs.push({ attempt_id: attemptId, job: { id, spec: JSON.parse(p.spec) }, exit });
       }
     });
     return jobs;
   }
 
-  // Something was queued: give it to the held claims, oldest request first.
-  private flush() {
+  // Something changed (a job queued, a job finished, a host rule): give what is eligible to the held claims, oldest request first.
+  flush() {
     for (const w of [...this.waiters]) {
       try {
         const jobs = this.take(w);
@@ -98,6 +141,16 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         console.error('flush failed:', (e as Error).message);
       }
     }
+    this.rearm();
+  }
+
+  // One timer for the held claims: when the earliest gap or bench they wait on ends, look again.
+  private rearm() {
+    clearTimeout(this.wake);
+    const at = Math.min(Infinity, ...[...this.waiters].map((w) => w.wakeAt));
+    if (at === Infinity || this.closing) return;
+    this.wake = setTimeout(() => this.flush(), Math.max(1, at - Date.now()) + 2);
+    this.wake.unref();
   }
 
   lease(worker: WorkerRow, attemptIds: string[]) {
@@ -110,29 +163,52 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     return { renewed };
   }
 
+  // Back to its queue (a retry, a worker's own failure): the job queues again by its id, so it goes ahead of newer jobs.
+  private requeue(id: string, spec: JobSpec, site: string, labels: string | null) {
+    this.queues.add(id, this.exec.lane(id), site, labels ? labels.split(',') : labelsOf(spec));
+    this.queues.queued();
+  }
+
   // Idempotent: an unknown, stale (lost / re-dispatched) or already-applied attempt changes nothing.
   result(worker: WorkerRow, msg: WorkerResult) {
-    const attempt = this.db.prepare('SELECT id, job_id, worker_id, started_at, outcome FROM attempts WHERE id = ?').get(msg.attempt_id) as
-      | { id: string; job_id: string; worker_id: number; started_at: string; outcome: string | null }
+    const attempt = this.db.prepare('SELECT id, job_id, worker_id, started_at, outcome, exit_name, exit_ip FROM attempts WHERE id = ?').get(msg.attempt_id) as
+      | { id: string; job_id: string; worker_id: number; started_at: string; outcome: string | null; exit_name: string | null; exit_ip: string | null }
       | undefined;
     if (!attempt || attempt.worker_id !== worker.id || attempt.outcome !== null) return { applied: false };
-    const job = this.db.prepare('SELECT status, attempt_id, created_at, identity FROM jobs WHERE id = ?').get(attempt.job_id) as { status: string; attempt_id: string | null; created_at: string; identity: string | null };
+    const job = this.db.prepare('SELECT status, attempt_id, created_at, identity, site, labels, spec FROM jobs WHERE id = ?').get(attempt.job_id) as { status: string; attempt_id: string | null; created_at: string; identity: string | null; site: string | null; labels: string | null; spec: string };
     if (job.status !== 'running' || job.attempt_id !== attempt.id) return { applied: false };
+    const spec = JSON.parse(job.spec) as JobSpec;
+    const jobSite = job.site ?? site(spec.url);
+    const finish = () => this.db.prepare('UPDATE attempts SET finished_at = ?, outcome = ?, http_status = ?, error = ? WHERE id = ?').run(new Date().toISOString(), msg.outcome, msg.http_status, msg.error, attempt.id);
+    const toQueued = () => this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(attempt.job_id);
 
     // A worker's own failure (browser crash, launch error) is not the job's fault: back to the queue, free, up to MAX_WORKER_ERRORS times.
     if (msg.outcome === 'worker_error') {
       const prior = (this.db.prepare("SELECT COUNT(*) AS c FROM attempts WHERE job_id = ? AND outcome = 'worker_error'").get(attempt.job_id) as { c: number }).c;
       if (prior < MAX_WORKER_ERRORS) {
-        this.db.tx(() => {
-          this.db.prepare('UPDATE attempts SET finished_at = ?, outcome = ?, http_status = ?, error = ? WHERE id = ?').run(new Date().toISOString(), msg.outcome, msg.http_status, msg.error, attempt.id);
-          this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(attempt.job_id);
-        });
-        const j = this.db.prepare('SELECT lane, site, labels, spec FROM jobs WHERE id = ?').get(attempt.job_id) as { lane: string; site: string | null; labels: string | null; spec: string };
-        this.queues.add(attempt.job_id, j.lane, j.site ?? site((JSON.parse(j.spec) as JobSpec).url), j.labels ? j.labels.split(',') : labelsOf(JSON.parse(j.spec) as JobSpec));
-        this.queues.queued();
+        this.db.tx(() => (finish(), toQueued(), this.exec.mirror(attempt.job_id, 'running', 'queued')));
+        this.pacing.release(attempt.exit_ip, jobSite);
+        this.requeue(attempt.job_id, spec, jobSite, job.labels);
         return { applied: true };
       }
     }
+
+    // The attempt counts: the exit's slot is free again and the ledger learns what the exit did.
+    this.pacing.release(attempt.exit_ip, jobSite);
+    if (attempt.exit_ip) this.pacing.record(attempt.exit_ip, jobSite, msg.outcome);
+
+    // A retry: the outcome is in retry.on, the budget (1 + retry.count attempts) is not spent, and some exit can still take the job
+    // (a block means another IP; with none left the job ends now instead of waiting out its deadline).
+    if (msg.outcome !== 'ok' && !NEVER_RETRIED.has(msg.outcome) && spec.retry.on.includes(msg.outcome as (typeof spec.retry.on)[number])) {
+      const used = (this.db.prepare("SELECT COUNT(*) AS c FROM attempts WHERE job_id = ? AND outcome IS NOT NULL AND outcome NOT IN ('worker_error', 'lost')").get(attempt.job_id) as { c: number }).c + 1;
+      if (msg.outcome === 'blocked' && attempt.exit_ip) this.tryOut(attempt.job_id, attempt.exit_ip);
+      if (used <= spec.retry.count && this.exits.verdict(jobSite, job.labels ? job.labels.split(',') : labelsOf(spec), this.tried.get(attempt.job_id)) === 'ok') {
+        this.db.tx(() => (finish(), toQueued(), this.exec.mirror(attempt.job_id, 'running', 'queued')));
+        this.requeue(attempt.job_id, spec, jobSite, job.labels);
+        return { applied: true };
+      }
+    }
+    this.tried.delete(attempt.job_id);
 
     const extras = Object.fromEntries(EXTRA_KEYS.filter((k) => msg[k] !== undefined).map((k) => [k, msg[k]]));
     const extrasPath = Object.keys(extras).length ? writeExtras(attempt.id, extras) : null;
@@ -143,25 +219,27 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     const joined = this.db.tx(() => {
       const res = this.db
         .prepare('INSERT INTO results (attempt_id, outcome, http_status, final_url, scraped_at, data, extras_path, meta, identity, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(attempt.id, msg.outcome, msg.http_status, msg.final_url, msg.scraped_at, JSON.stringify(msg.data ?? null), extrasPath, JSON.stringify({ warnings: msg.warnings, timings, worker: worker.name }), job.identity, now);
-      this.db.prepare('UPDATE attempts SET finished_at = ?, outcome = ?, http_status = ?, error = ? WHERE id = ?').run(now, msg.outcome, msg.http_status, msg.error, attempt.id);
+        .run(attempt.id, msg.outcome, msg.http_status, msg.final_url, msg.scraped_at, JSON.stringify(msg.data ?? null), extrasPath, JSON.stringify({ warnings: msg.warnings, timings, worker: worker.name, exit: attempt.exit_name }), job.identity, now);
+      finish();
       this.db
         .prepare("UPDATE jobs SET status = ?, finished_at = ?, lease_until = NULL, result_id = ?, error_class = ?, error = ? WHERE id = ?")
         .run(ok ? 'done' : 'failed', now, res.lastInsertRowid, ok ? null : msg.outcome, ok ? null : (msg.error ?? msg.outcome), attempt.job_id);
       return this.exec.finish(attempt.job_id);
     });
     for (const id of [attempt.job_id, ...joined]) this.queues.finished(id);
+    this.flush();
     return { applied: true };
   }
 
-  // shortcut: a job whose worker keeps dying is re-queued forever; slice 05 caps worker errors and retries.
+  // shortcut: a job whose lease keeps expiring (its worker keeps dying) is re-queued forever; only worker_error is capped.
   // Two jobs: an expired lease puts the job back in its queue; a queued job past its deadline fails with `deadline`.
   sweep() {
     try {
       const now = new Date().toISOString();
       const back = this.db.tx(() => {
-        const expired = this.db.prepare("SELECT id, attempt_id, lane, site, labels, spec FROM jobs WHERE status = 'running' AND lease_until < ?").all(now) as { id: string; attempt_id: string; lane: string; site: string | null; labels: string | null; spec: string }[];
+        const expired = this.db.prepare("SELECT id, attempt_id, lane, site, labels, spec, (SELECT exit_ip FROM attempts WHERE id = jobs.attempt_id) AS exit_ip FROM jobs WHERE status = 'running' AND lease_until < ?").all(now) as { id: string; attempt_id: string; lane: string; site: string | null; labels: string | null; spec: string; exit_ip: string | null }[];
         for (const j of expired) {
+          this.pacing.release(j.exit_ip, j.site ?? site((JSON.parse(j.spec) as JobSpec).url));
           this.db.prepare("UPDATE attempts SET outcome = 'lost', finished_at = ? WHERE id = ? AND outcome IS NULL").run(now, j.attempt_id);
           this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(j.id);
           this.exec.mirror(j.id, 'running', 'queued');
@@ -173,6 +251,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         this.queues.add(j.id, this.exec.lane(j.id), j.site ?? site(spec.url), j.labels ? j.labels.split(',') : labelsOf(spec));
       }
       if (back.length) this.queues.queued();
+      for (const id of this.tried.keys()) if (!this.db.prepare("SELECT 1 FROM jobs WHERE id = ? AND status IN ('queued', 'running')").get(id)) this.tried.delete(id);
 
       // A ticket past its deadline fails on its own; joined tickets keep the execution going.
       const overdue = this.db.tx(() => {

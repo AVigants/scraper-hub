@@ -1,6 +1,6 @@
 # ScraperHub v1 — Blueprint
 
-Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00, 01 and 03 (see `CLAUDE.md`). The alpha (`../scraperhub`,
+Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00 to 05 (see `CLAUDE.md`). The alpha (`../scraperhub`,
 `../scraperhub-worker`, live on the Pi) stays untouched until its callers move.
 
 ## What it is
@@ -211,6 +211,14 @@ slots, each with `{ attempt_id, job, exit }`: the hub picks the exit.
 5. Mark it running, `lease_until = now + 60 s`, and set that exit's next allowed start on the site to now + random(`gap_ms`).
 6. Nothing eligible → hold the request until a job arrives, a gap opens, or 25 s pass.
 
+Built (slice 05): the claim carries `exits` (optional: none = one `direct` exit with no known IP) next to `labels`; the response is
+`{ lease_ms, jobs: [{ attempt_id, job, exit }] }`, `exit` = the worker's own `{ name, pool, country, public_ip }` the hub chose. An exit's identity
+is its `public_ip`; one that has none yet is private to its worker (`worker<id>:<name>`), so it never shares a ledger row. The eligibility check
+(step 3) runs once per (lane, site, labels) queue: a gated site costs one look however many jobs wait; only a retry barred from this worker's
+IPs makes it look at up to 16 jobs. The held claim wakes on its own timer when the earliest gap or bench it waits on ends, and when a job is
+queued, finishes, or a host rule changes (not on a clock for `max_parallel`: a finishing job frees that). Held claims stay open across gap
+openings: one claim per opening, plus the polls of a worker that is busy.
+
 **Leases.** The worker renews every 15 s while working. An expired lease puts the job back in the queue, so a dead
 worker's jobs come back within a minute and a slow page is never handed out twice. Each attempt has an
 `attempt_id`: a result POST with an old or repeated id changes nothing, so retrying the POST after a 502 is
@@ -227,6 +235,29 @@ safe. Result bodies are gzip-encoded.
   (pkwteile drops pages without a 4–7 s gap) go here or in their jobs' `pacing`.
 - The hub can't see public IPs (over the tailnet it only sees 100.x addresses), so workers report them: at start
   and every 30 min, per exit, through that exit, from an external IP echo.
+
+Built (slice 05):
+- Worker: `EXIT_IP_URL` (default `https://1.1.1.1/cdn-cgi/trace`; the body is an `ip=` line or a bare IP), `EXIT_CHECK_MS` (1800000),
+  `EXIT_IP_TIMEOUT_MS` (3000). The first check runs before the worker says "ready", so the first claim carries the IP; a failed check keeps
+  the last known IP (none = the exit stays private to its worker). Only `direct` until slice 07.
+- Hub knobs: `BENCH_MS` (3600000), `ONLINE_MS` (120000: a worker counts as online while its last request is that recent), `MAX_PARALLEL`
+  (1: the `max_parallel` of a site with no host rule; tests of earlier slices that run many jobs of one fixture site raise it).
+- Ledger: `ok` resets the streak; `blocked` adds one; the 3rd bench the IP on that site and the streak restarts at 0 (after the bench it takes 3 more).
+  Other outcomes leave it alone. Persisted (table `ledger`), as are host rules (`hosts`). Pacing gaps and in-flight counts are memory;
+  in-flight is rebuilt from running attempts at boot, a restart forgets open gaps.
+- Pacing: the gap that follows a start is the starting job's own `pacing.gap_ms`, at least the host rule's `gap_floor_ms`.
+- Host rules: `GET / PUT / DELETE /v1/hosts/:site` (client key; `:site` is normalized like a job's site). `PUT { gap_floor_ms: 0, max_parallel: 1, note: null }`
+  replaces the whole rule (omitted = default); all three answer `{ site, gap_floor_ms, max_parallel, note, custom }`, `custom: false` = the defaults apply.
+- `GET /v1/fleet` → `{ workers: [{ name, labels, version, last_seen, online, in_flight, exits: [{ name, pool, country, public_ip, benched: [{ site, until }] }] }], queues: { exam, priority, bulk } }`.
+- Retries: a result whose outcome is in `retry.on` (never `http_4xx`, `script_error`, `refused`, even when listed) goes back to its queue by its
+  id (ahead of newer jobs) while attempts used ≤ `retry.count`. `worker_error` and `lost` attempts don't count. A `blocked` result puts its IP in the job's
+  `tried_by` (kept in memory, rebuilt from the attempts at boot; never in a column); the retry must run on another IP, and so must every later
+  attempt of that job. A retry with no online exit left that is untried and not benched ends the job `failed` with the last outcome at once.
+- `no_capable_worker` at submit: a new execution for a site benched on every online exit (workers seen within `ONLINE_MS` whose labels cover the job) is
+  born `failed`; the 202 ticket (and a batch ticket) carries `error: { class, message }`. A cached answer or a join needs no exit. Jobs already queued
+  when a site gets benched wait (they run when the bench ends, or fail at their deadline).
+- An attempt row keeps `exit_name` and `exit_ip`; a job's `attempts` show `exit` and `exit_ip`, its result `exit`.
+- shortcut: the ledger table is never pruned (one row per IP × site); add pruning by `last_at` if it grows.
 
 ## Workers: exits, browsers, sessions
 
@@ -258,7 +289,7 @@ safe. Result bodies are gzip-encoded.
   - `worker_error` is re-queued by the hub without a new attempt budget, up to 3 times per job; the 4th ends `failed`.
   - Worker knobs: `CHROME_PATH`, `BROWSER_IDLE_MS` (300000), `CHALLENGE_BUDGET_MS` (30000), `PROTOCOL_TIMEOUT_MS` (30000), `LAUNCH_TIMEOUT_MS` (30000: a launch that misses it, or whose Chromium exits right after spawn, is a `worker_error` at once, not after chrome-launcher's ~25 s DevTools polling).
 - `http` engine: native fetch through the exit (serp-api's SOCKS5 undici dispatcher), same headers, cookies, UA and classification.
-  Redirects are followed by hand (max 10) with the SSRF re-check on every hop, so a redirect into private space ends `refused`; a cross-origin hop drops `cookie` and `authorization`.
+  A target's 407 is `blocked`: node's fetch throws on it, so the engine recognises that error's shape (see its `shortcut:` note). Redirects are followed by hand (max 10) with the SSRF re-check on every hop, so a redirect into private space ends `refused`; a cross-origin hop drops `cookie` and `authorization`.
 
 ## Exam, labels, enrollment
 
@@ -308,7 +339,7 @@ Client key (`Authorization: Bearer …`):
 | `DELETE /v1/jobs/:id` | cancel if queued |
 | `GET /v1/batches/:id` | `{ id, created_at, total, counts }`; `?results=1&status=done&after=<cursor>&limit=<1..500, default 100>` adds `jobs` (id, status, result, error, … without spec / attempts) in id order and `next` (the cursor for `after`, null at the end); a bad limit / status / cursor → 400 |
 | `DELETE /v1/batches/:id` | cancel what is still queued → `{ id, cancelled, counts }`; running jobs finish normally |
-| `GET` / `PUT /v1/hosts/:site` | host rules |
+| `GET` / `PUT` / `DELETE /v1/hosts/:site` | host rules (DELETE = back to the defaults) |
 | `GET /v1/fleet` | workers, labels, exits, queue depth (JSON, not a dashboard) |
 | `POST /mcp` | the same as MCP tools |
 | `GET /docs` | Swagger |
@@ -325,9 +356,9 @@ batches   id, client_id, created_at
 workers   id, name, key_hash, slots, version, labels, exam, last_seen, disabled
 exits     worker_id, name, pool, country, public_ip, checked_at
 jobs      id (the ticket), client_id, batch_id, client_ref, spec, identity, site, lane, requires, status,
-          deadline_at, retries_left, worker_errors, tried_by, attempt_id, lease_until, result_id,
+          deadline_at, attempt_id, lease_until, result_id,
           error_class, error, created_at, finished_at
-attempts  id, job_id, n, worker_id, exit, exit_ip, started_at, finished_at, outcome, http_status, error,
+attempts  id, job_id, n, worker_id, exit_name, exit_ip, started_at, finished_at, outcome, http_status, error,
           timings, bytes, worker_sha
 results   id, identity, attempt_id, outcome, http_status, final_url, data, extras_path, scraped_at
 ledger    exit_ip, site, ok, fail, streak, benched_until, last_at

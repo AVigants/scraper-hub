@@ -2,18 +2,20 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gunzipSync } from 'node:zlib';
 
-export type FaultProxy = { url: string; resultPosts: string[]; close: () => Promise<void> };
+export type FaultProxy = { url: string; resultPosts: string[]; claims: number[]; close: () => Promise<void> };
 
 // Sits between a worker and the hub. `faults` answers 502 to the first result POSTs:
 // 'drop' = never forwarded, 'after' = forwarded, but the answer is replaced by a 502 (a Cloudflare-style lost reply).
-// `resultPosts` records the attempt_id of every result POST it saw.
+// `resultPosts` records the attempt_id of every result POST it saw, `claims` the Date.now() of every claim request.
 export async function startFaultProxy(hubUrl: string, faults: ('drop' | 'after')[]): Promise<FaultProxy> {
   const resultPosts: string[] = [];
+  const claims: number[] = [];
   const queue = [...faults];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const c of req) chunks.push(c as Buffer);
     const body = Buffer.concat(chunks);
+    if (req.method === 'POST' && req.url === '/v1/worker/claim') claims.push(Date.now());
     const isResult = req.method === 'POST' && req.url === '/v1/worker/result';
     const fault = isResult ? queue.shift() : undefined;
     if (isResult) {
@@ -30,6 +32,7 @@ export async function startFaultProxy(hubUrl: string, faults: ('drop' | 'after')
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     resultPosts,
+    claims,
     close: () => new Promise((resolve) => (server.close(() => resolve()), server.closeAllConnections())),
   };
 }

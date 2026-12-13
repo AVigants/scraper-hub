@@ -199,7 +199,7 @@ test('long-poll under a trickle: one job every 700 ms, none arrives late (no los
   const sent = new Map<string, number>();
   for (let i = 0; i < 10; i++) {
     const t = Date.now();
-    const { id } = await (await c.submit({ engine: 'http', url: `http://127.0.0.1/trickle?n=${++n}` })).json();
+    const { id } = await (await c.submit(spec(`http://127.0.0.1/trickle?n=${++n}`))).json();
     sent.set(id, t);
     await sleep(700);
   }

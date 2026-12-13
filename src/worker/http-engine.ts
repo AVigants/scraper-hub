@@ -40,6 +40,11 @@ const parseSetCookie = (line: string) => {
   return { name: name.trim(), value: value.join('=').trim() };
 };
 
+// shortcut: node's fetch throws on a 407 answer ("proxy auth required") instead of returning it. The error has a cause with no
+// message and no code, raised in undici's httpNetworkOrCacheFetch; we match that. Replace with undici.request if a node update changes it.
+const is407 = (e: Error & { cause?: { code?: string; message?: string; stack?: string } }) =>
+  !!e.cause && !e.cause.code && !e.cause.message && /httpNetworkOrCacheFetch/.test(e.cause.stack ?? '');
+
 //========== MAIN ==========
 // The http engine: native fetch, redirects followed by hand so every hop gets the SSRF re-check.
 // shortcut: the body is read whole into memory (no size cap); add one when the browser engine lands.
@@ -76,6 +81,7 @@ export async function runHttp(spec: JobSpec, allowHosts: string[]): Promise<Engi
   } catch (err) {
     const e = err as Error & { cause?: { code?: string } };
     if (signal.aborted) return fail('timeout', `no answer within ${spec.wait.timeout_ms} ms`, url.href);
+    if (is407(e)) return { ...fail('blocked', 'HTTP 407 (blocked)', url.href), http_status: 407 };
     return fail('network', e.cause?.code ? `${e.message} (${e.cause.code})` : e.message, url.href);
   }
 

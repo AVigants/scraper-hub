@@ -8,11 +8,13 @@ export const JS_MARKER = 'SHUB-JS-4e2b81'; // only ever in the DOM a script buil
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 // `inflight` / `peak`: requests held open by /slow right now and the most at once (tabs in flight).
-export type Site = { url: string; port: number; requests: string[]; stats: { inflight: number; peak: number }; close: () => Promise<void> };
+export type Site = { url: string; port: number; requests: string[]; times: number[]; stats: { inflight: number; peak: number }; close: () => Promise<void> };
 
-// Local fixture site (port 0). `requests` logs "METHOD /path?query" for every request it sees.
+// Local fixture site (port 0). `requests` logs "METHOD /path?query" for every request it sees; `times` the Date.now() of each, same order.
 export async function startSite(host = '127.0.0.1'): Promise<Site> {
   const requests: string[] = [];
+  const times: number[] = [];
+  const flakySeen = new Map<string, number>();
   const timers = new Set<NodeJS.Timeout>();
   const slowSeen = new Map<string, number>();
   const clearAt = new Map<string, number>();
@@ -22,10 +24,18 @@ export async function startSite(host = '127.0.0.1'): Promise<Site> {
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const u = new URL(req.url!, 'http://x');
     requests.push(`${req.method} ${u.pathname}${u.search}`);
+    times.push(Date.now());
     const p = u.pathname;
     if (p === '/static') return html(res, `<html><body><h1>${MARKER}</h1></body></html>`);
     let m = p.match(/^\/status\/(\d+)$/);
     if (m) return html(res, `<html><body>status ${m[1]}</body></html>`, Number(m[1]));
+    // answers ?status= (default 403) to the first ?times= (default 1) hits with this key, then 200
+    if (p === '/flaky') {
+      const k = u.searchParams.get('key') ?? '';
+      const seen = flakySeen.get(k) ?? 0;
+      flakySeen.set(k, seen + 1);
+      return seen < Number(u.searchParams.get('times') ?? 1) ? html(res, 'flaky no', Number(u.searchParams.get('status') ?? 403)) : html(res, `<html><body>${MARKER} flaky ok</body></html>`);
+    }
     if (p === '/slow') {
       // key=<k> makes only the first hit with that key slow (a re-run after a lost lease answers at once)
       const key = u.searchParams.get('key');
@@ -79,6 +89,7 @@ export async function startSite(host = '127.0.0.1'): Promise<Site> {
     url: `http://${host}:${port}`,
     port,
     requests,
+    times,
     stats,
     close: () =>
       new Promise((resolve) => {

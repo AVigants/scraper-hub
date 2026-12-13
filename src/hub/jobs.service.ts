@@ -4,7 +4,9 @@ import type { ClientRow } from './clients.service.js';
 import { config } from './config.js';
 import { Db } from './db.js';
 import { Executions, type Move } from './executions.service.js';
+import { Exits } from './exits.service.js';
 import { readExtras } from './extras.js';
+import { Pacing } from './pacing.service.js';
 import { labelsOf, Queues } from './queues.service.js';
 
 type JobRow = {
@@ -30,6 +32,8 @@ export class JobsService {
     private readonly db: Db,
     private readonly queues: Queues,
     private readonly exec: Executions,
+    private readonly exits: Exits,
+    private readonly pacing: Pacing,
   ) {}
 
   // Schema + SSRF check; errors read "<field>: <reason>" like the validation pipe's.
@@ -58,19 +62,23 @@ export class JobsService {
     const ident = identity(spec);
     const hit = this.exec.cached(ident, spec.max_age_s);
     const leader = hit ? undefined : this.exec.leader(ident);
-    const status = hit ? 'done' : (leader?.status ?? 'queued');
+    // A new execution for a site that is benched on every online exit fails now, not at its deadline.
+    const noExit = !hit && !leader && this.pacing.benched().length > 0 && this.exits.verdict(s, labels) === 'closed';
+    const status = hit ? 'done' : noExit ? 'failed' : (leader?.status ?? 'queued');
     const iso = now.toISOString();
     this.db
       .prepare(
         'INSERT INTO jobs (id, client_id, spec, engine, lane, status, deadline_at, created_at, batch_id, site, labels, identity, joined_to, cached, result_id, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(id, client.id, JSON.stringify(spec), spec.engine, lane, status, deadline.toISOString(), iso, batchId, s, labels.join(','), ident, leader?.id ?? null, hit ? 1 : 0, hit?.id ?? null, hit ? iso : null);
-    return { id, status, lane, site: s, labels, join: leader };
+      .run(id, client.id, JSON.stringify(spec), spec.engine, lane, status, deadline.toISOString(), iso, batchId, s, labels.join(','), ident, leader?.id ?? null, hit ? 1 : 0, hit?.id ?? null, hit || noExit ? iso : null);
+    const error = noExit ? { class: 'no_capable_worker', message: 'every online exit is benched on this site' } : undefined;
+    if (error) this.db.prepare('UPDATE jobs SET error_class = ?, error = ? WHERE id = ?').run(error.class, error.message, id);
+    return { id, status, lane, site: s, labels, join: leader, error };
   }
 
   // After the transaction: a new execution goes in its queue; a ticket that joined a queued bulk one raises it if it is a priority ticket.
   private enqueue(j: ReturnType<JobsService['insert']>) {
-    if (j.status === 'done') return;
+    if (j.status === 'done' || j.status === 'failed') return;
     if (!j.join) this.queues.add(j.id, j.lane, j.site, j.labels);
     else if (j.lane === 'priority' && j.status === 'queued') this.exec.raise(j.join);
   }
@@ -85,7 +93,7 @@ export class JobsService {
     const j = this.insert(client, spec, null);
     this.enqueue(j);
     this.queues.queued();
-    return { id: j.id, status: j.status };
+    return { id: j.id, status: j.status, ...(j.error && { error: j.error }) };
   }
 
   // One batch: invalid items and items over the priority cap are rejected by index, the rest are accepted.
@@ -97,7 +105,7 @@ export class JobsService {
       }),
     );
     const batchId = ulid();
-    const tickets: { index: number; id: string; status: string }[] = [];
+    const tickets: { index: number; id: string; status: string; error?: { class: string; message: string } }[] = [];
     const rejected: { index: number; error: string }[] = [];
     const added: ReturnType<JobsService['insert']>[] = [];
     this.db.tx(() => {
@@ -107,7 +115,7 @@ export class JobsService {
         if (this.full(client, c.spec)) return rejected.push({ index, error: 'priority_full' });
         const j = this.insert(client, c.spec, batchId);
         added.push(j);
-        tickets.push({ index, id: j.id, status: j.status });
+        tickets.push({ index, id: j.id, status: j.status, ...(j.error && { error: j.error }) });
       });
     });
     for (const j of added) this.enqueue(j);
@@ -134,11 +142,13 @@ export class JobsService {
     const j = this.own(client, id);
     const attempts = (
       this.db
-        .prepare('SELECT a.n, a.outcome, a.started_at, a.finished_at, w.name AS worker FROM attempts a LEFT JOIN workers w ON w.id = a.worker_id WHERE a.job_id = ? ORDER BY a.n')
-        .all(j.joined_to ?? j.id) as { n: number; outcome: string | null; started_at: string; finished_at: string | null; worker: string | null }[]
+        .prepare('SELECT a.n, a.outcome, a.started_at, a.finished_at, a.exit_name, a.exit_ip, w.name AS worker FROM attempts a LEFT JOIN workers w ON w.id = a.worker_id WHERE a.job_id = ? ORDER BY a.n')
+        .all(j.joined_to ?? j.id) as { n: number; outcome: string | null; started_at: string; finished_at: string | null; worker: string | null; exit_name: string | null; exit_ip: string | null }[]
     ).map((a) => ({
       n: a.n,
       worker: a.worker,
+      exit: a.exit_name,
+      exit_ip: a.exit_ip,
       outcome: a.outcome,
       took_ms: a.finished_at ? Date.parse(a.finished_at) - Date.parse(a.started_at) : null,
     }));
@@ -170,7 +180,7 @@ export class JobsService {
     const r = this.db.prepare('SELECT * FROM results WHERE id = ?').get(id) as {
       outcome: string; http_status: number | null; final_url: string | null; scraped_at: string; data: string | null; extras_path: string | null; meta: string;
     };
-    const { warnings, timings, worker } = JSON.parse(r.meta);
+    const { warnings, timings, worker, exit } = JSON.parse(r.meta);
     return {
       outcome: r.outcome,
       http_status: r.http_status,
@@ -181,6 +191,7 @@ export class JobsService {
       warnings,
       timings,
       worker,
+      exit: exit ?? null,
     };
   }
 

@@ -3,9 +3,19 @@ import { Outcome } from './job.js';
 
 export const IsoUtc = z.iso.datetime();
 
+// One way out to the internet a worker has. public_ip: what an IP echo says through that exit (null until known).
+export const Exit = z.strictObject({
+  name: z.string().min(1).max(64),
+  pool: z.string().min(1).max(64),
+  country: z.string().max(8).nullable().default(null),
+  public_ip: z.string().max(64).nullable().default(null),
+});
+export type Exit = z.infer<typeof Exit>;
+
 export const ClaimRequest = z.strictObject({
   free: z.int().min(0).max(64),
   labels: z.array(z.string().max(64)).max(32),
+  exits: z.array(Exit).max(64).default([]), // none = one `direct` exit with an unknown IP
   version: z.string().max(64),
   hold_ms: z.int().min(0).max(60_000).optional(), // how long the worker will wait for work; the hub holds min(this, CLAIM_HOLD_MS)
 });
@@ -14,7 +24,7 @@ export type ClaimRequest = z.infer<typeof ClaimRequest>;
 // job.spec is validated again by the worker (JobSpec) before it runs
 export const ClaimResponse = z.object({
   lease_ms: z.int().positive(),
-  jobs: z.array(z.object({ attempt_id: z.string(), job: z.object({ id: z.string(), spec: z.unknown() }) })),
+  jobs: z.array(z.object({ attempt_id: z.string(), job: z.object({ id: z.string(), spec: z.unknown() }), exit: Exit.optional() })),
 });
 export type ClaimResponse = z.infer<typeof ClaimResponse>;
 
@@ -47,3 +57,11 @@ export const WorkerResult = z.strictObject({
   timings: Timings.prefault({}),
 });
 export type WorkerResult = z.infer<typeof WorkerResult>;
+
+// A host rule (PUT /v1/hosts/:site): what a site tolerates, per exit IP. Omitted fields take their defaults.
+export const HostRule = z.strictObject({
+  gap_floor_ms: z.int().min(0).max(3_600_000).default(0),
+  max_parallel: z.int().min(1).max(64).default(1),
+  note: z.string().max(500).nullable().default(null),
+});
+export type HostRule = z.infer<typeof HostRule>;

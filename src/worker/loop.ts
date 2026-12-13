@@ -2,6 +2,7 @@
 import { gzipSync } from 'node:zlib';
 import { ClaimResponse, JobSpec, type WorkerResult } from '../contract/index.js';
 import { runBrowser } from './browser-engine.js';
+import { EXITS, exitsChanged } from './exits.js';
 import { type EngineResult, runHttp } from './http-engine.js';
 
 //========== VARIABLES ==========
@@ -17,13 +18,13 @@ const MAX_RENEW_MS = 15_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
-async function post(cfg: Cfg, path: string, body: unknown, gzip = false, timeoutMs = HUB_TIMEOUT_MS) {
+async function post(cfg: Cfg, path: string, body: unknown, gzip = false, timeoutMs = HUB_TIMEOUT_MS, abort?: AbortSignal) {
   const json = JSON.stringify(body);
   return fetch(cfg.hubUrl + path, {
     method: 'POST',
     headers: { authorization: `Bearer ${cfg.key}`, 'content-type': 'application/json', ...(gzip ? { 'content-encoding': 'gzip' } : {}) },
     body: gzip ? gzipSync(json) : json,
-    signal: AbortSignal.timeout(timeoutMs),
+    signal: abort ? AbortSignal.any([AbortSignal.timeout(timeoutMs), abort]) : AbortSignal.timeout(timeoutMs),
   });
 }
 
@@ -77,7 +78,11 @@ export async function runLoop(cfg: Cfg): Promise<never> {
         // Hold only while idle: a worker with a job running must keep renewing its leases and notice free slots, so it polls.
         const hold = active.size ? 0 : CLAIM_HOLD_MS;
         t0 = Date.now();
-        const res = await post(cfg, '/v1/worker/claim', { free, labels: LABELS, version: cfg.version, hold_ms: hold }, false, hold + HUB_TIMEOUT_MS);
+        // a changed public IP drops the held claim: the hub must hear of it now, not when the claim ends
+        const ac = new AbortController();
+        const onChange = () => ac.abort();
+        exitsChanged.addEventListener('change', onChange, { once: true });
+        const res = await post(cfg, '/v1/worker/claim', { free, labels: LABELS, exits: EXITS, version: cfg.version, hold_ms: hold }, false, hold + HUB_TIMEOUT_MS, ac.signal).finally(() => exitsChanged.removeEventListener('change', onChange));
         if (!res.ok) throw new Error(`claim: HTTP ${res.status} ${await res.text()}`);
         const claim = ClaimResponse.parse(await res.json());
         leaseMs = claim.lease_ms;
@@ -91,6 +96,7 @@ export async function runLoop(cfg: Cfg): Promise<never> {
       failures = 0;
       if (!started && Date.now() - t0 < 1000) await sleep(cfg.pollMs); // a claim the hub held is the wait already
     } catch (e) {
+      if ((e as Error).name === 'AbortError') continue; // our own abort: the exits changed
       log(`hub unreachable or unhappy: ${(e as Error).message}`);
       await sleep(Math.min(10_000, cfg.pollMs * 2 ** Math.min(failures++, 6)));
     }

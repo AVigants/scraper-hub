@@ -6,13 +6,16 @@ import { BatchesController, JobsController, WorkerController } from './controlle
 import { Db } from './db.js';
 import { DispatchService } from './dispatch.service.js';
 import { Executions } from './executions.service.js';
+import { Exits } from './exits.service.js';
+import { FleetController, HostsController } from './fleet.controller.js';
 import { HealthController } from './health.controller.js';
 import { JobsService } from './jobs.service.js';
+import { Pacing } from './pacing.service.js';
 import { Queues } from './queues.service.js';
 import { WorkersService } from './workers.service.js';
 
 @Module({
-  controllers: [HealthController, JobsController, BatchesController, WorkerController],
-  providers: [Db, ClientsService, WorkersService, Queues, Executions, JobsService, DispatchService, { provide: APP_GUARD, useClass: AuthGuard }],
+  controllers: [HealthController, JobsController, BatchesController, WorkerController, FleetController, HostsController],
+  providers: [Db, ClientsService, WorkersService, Queues, Executions, Pacing, Exits, JobsService, DispatchService, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

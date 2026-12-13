@@ -14,8 +14,10 @@ export const tempDir = () => mkdtempSync(join(tmpdir(), 'shub-'));
 export const rmDir = (d: string) => rmSync(d, { recursive: true, force: true });
 
 // Parent PORT/BIND/DATA_DIR never leak in; the hub gets port 0 and its own DATA_DIR unless told otherwise.
+// MAX_PARALLEL / BENCH_MS: tests that are not about pacing or benches run many jobs of one fixture site at once and block it
+// again and again; the ones that are (test/exits.test.ts) set them back (slice 05).
 const childEnv = (dataDir: string, extra: Record<string, string> = {}) => {
-  const env: Record<string, string | undefined> = { ...process.env, PORT: '0', DATA_DIR: dataDir, ...extra };
+  const env: Record<string, string | undefined> = { ...process.env, MAX_PARALLEL: '100000', BENCH_MS: '1', PORT: '0', DATA_DIR: dataDir, ...extra };
   delete env.BIND;
   if (extra.BIND) env.BIND = extra.BIND;
   return env;
@@ -62,7 +64,7 @@ export type Worker = { pid: number; kill: (signal?: NodeJS.Signals) => Promise<v
 
 // A real worker process. Parent WORKER_* env never leaks in; POLL_MS is short so tests are quick.
 export async function startWorker(hubUrl: string, workerKey: string, extra: Record<string, string> = {}): Promise<Worker> {
-  const env: Record<string, string | undefined> = { ...process.env, HUB_URL: hubUrl, WORKER_KEY: workerKey, WORKER_NAME: 'w', SLOTS: '1', POLL_MS: '100', ...extra };
+  const env: Record<string, string | undefined> = { ...process.env, HUB_URL: hubUrl, WORKER_KEY: workerKey, WORKER_NAME: 'w', SLOTS: '1', POLL_MS: '100', EXIT_IP_URL: 'http://127.0.0.1:1/', ...extra }; // EXIT_IP_URL: a closed port, never the internet; the worker's exit has no known IP unless a test says so
   delete env.SSRF_ALLOW_HOSTS;
   if (extra.SSRF_ALLOW_HOSTS) env.SSRF_ALLOW_HOSTS = extra.SSRF_ALLOW_HOSTS;
   const child = spawn('node', [WORKER_MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
