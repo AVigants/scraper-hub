@@ -6,7 +6,7 @@
 | 01 | Tracer bullet (http engine) | core | 00 | merged | 1 | QA r1 pass, tag slice-01 |
 | 02 | Browser engine | worker | 01 | dev r1 | 1 | lead gate red: chromium leftovers + hang under load, back to dev |
 | 03 | Batches, lanes, long-poll | hub | 01 | merged | 1 | QA r1 pass, tag slice-03 |
-| 04 | Cache + dedup | hub | 03 | dev r1 | 1 | |
+| 04 | Cache + dedup | hub | 03 | qa r1 | 1 | gate green c3c3419 |
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | todo | | |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | todo | | |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
