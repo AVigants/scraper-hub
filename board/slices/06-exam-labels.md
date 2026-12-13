@@ -1,0 +1,58 @@
+# Slice 06 — Exam, labels, enrollment
+
+Track: hub + worker · Depends on: 05 · QA gate: `REPEAT=2 bash scripts/gate.sh`
+
+## Goal
+Workers hold only the labels they passed an exam for; the hub works out what each job needs from its spec and
+offers it only to workers that can run it. New boxes join with a token.
+
+## In scope
+- Hub fixture routes `/exam/*` (port from the alpha's `server/src/exam.js`): static, JS-rendered, delayed content,
+  a redirect chain with a JS redirect, an accepted 404, a challenge that clears after 4 s, a header echo. Every exam
+  puts a fresh nonce in the expected answers.
+- Exam jobs = normal jobs in lane `exam`, pinned to (worker, exit), `max_age_s: 0`, never cached; graded by comparing
+  results with the expected answers.
+- Labels v1: `http`, `browser`, `headful` (`proxy:<pool>` comes in 07). Workers' declared `labels` are ignored from
+  now on.
+- Requirements derived from the spec: `engine: http` → `http`; `engine: browser` → `browser`; `headless: false` →
+  `headful`; `proxy: <pool>` → `proxy:<pool>`; plus `requires`.
+- Exam triggers: first claim (until graded the worker gets only exam jobs), every `EXAM_EVERY_MS` (86400000), a new
+  worker version, `worker_error` with `browser_launch`, and 5 `network` failures in a row across ≥ 3 sites. A
+  re-exam keeps the old labels until graded, except after a launch failure: then `browser` and `headful` go at once.
+- A worker failing the static exam gets no labels and only exam jobs.
+- `no_capable_worker` at submit: no online worker holds the labels the job needs → fail at once.
+- Enrollment: `ENROLL_TOKEN` on the hub; `POST /v1/worker/enroll { name }` with `Authorization: Bearer <token>` → a
+  worker key (shown once, hash stored). Re-enrolling a name replaces its key. No token configured → the route answers
+  404. The worker enrolls by itself when it has `ENROLL_TOKEN` and no stored key, saves the key in its `DATA_DIR`,
+  and reuses it after restarts.
+- The worker's SSRF guard allows the hub's exam origin for exam jobs only.
+
+## Out of scope
+Cloudflare / Turnstile exam tests (they need a public zone), proxy labels (07).
+
+## Acceptance criteria
+- **AC-06.1** A fresh worker first gets only exam jobs; once graded, `GET /v1/fleet` shows its labels and exam time;
+  a browser-capable worker earns `http`, `browser`, `headful`.
+- **AC-06.2** Exam answers carry per-exam nonces (replaying an old answer fails); exam jobs never read or write the
+  cache.
+- **AC-06.3** A worker whose browser can't start (`CHROME_PATH=/nonexistent`) earns only `http`; browser jobs never
+  reach it; http jobs do.
+- **AC-06.4** Two workers (http-only, browser), 20 mixed jobs needing `http`, `browser`, `headful` or
+  `requires: ["x"]` → none misrouted; the `requires: ["x"]` jobs fail `no_capable_worker`.
+- **AC-06.5** A browser job while only the http-only worker is online → `failed` / `no_capable_worker` within 1 s;
+  with the browser worker online but busy → it stays queued.
+- **AC-06.6** The browser starts failing after the exam (test hook) → `worker_error: browser_launch`; `browser` and
+  `headful` are removed at once; the job goes to another capable worker for free; a re-exam runs; labels come back
+  when it passes.
+- **AC-06.7** 5 `network` failures in a row across 3 sites → re-exam; failing static → no labels, exam jobs only.
+- **AC-06.8** A periodic or version-triggered re-exam keeps routing on the old labels until graded.
+- **AC-06.9** Right token → key; wrong token → 401; no `ENROLL_TOKEN` → 404; re-enrolling → the old key gets 401 and
+  the new one works; a worker's own enrollment persists its key and survives a restart without enrolling again.
+- **AC-06.10** A normal job pointing at the hub's exam URL is refused by the worker (`refused`); exam jobs to it work.
+
+## Traps
+- An alpha worker with a dead browser looked alive for 4 days while failing every job (X auth) → AC-06.3, AC-06.6.
+- A MITM'd network failed every https site → AC-06.7.
+
+## Reuse
+`../scraperhub/server/src/exam.js` (tests, pages, grading, re-exam), `../scraperhub/server/src/auth.js` (enrollment).

@@ -145,7 +145,8 @@ All timestamps are ISO 8601 UTC (alpha bug: locale-formatted dates on the wire b
 | Outcome | Meaning | Retried | Strikes the ledger |
 |---|---|---|---|
 | `ok` | loaded, status accepted, script returned | — | — |
-| `blocked` | block-shaped status or body, unsolved challenge | yes, on another exit IP | yes (exit IP × site) |
+| `blocked` | block-shaped status (401, 402, 403, 407, 429) or challenge body, unsolved challenge; always, even when the status is in `accept_status` | yes, on another exit IP | yes (exit IP × site) |
+| `refused` | the worker's SSRF re-check refused the target (e.g. its DNS now points at a private address) | no | no |
 | `timeout` | navigation, selector or script deadline | yes, any exit | no |
 | `network` | DNS, refused, reset, TLS | yes, any exit | no |
 | `http_4xx` / `http_5xx` | status not accepted and not block-shaped | 5xx yes, 4xx no | no |
