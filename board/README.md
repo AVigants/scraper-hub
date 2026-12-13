@@ -51,8 +51,9 @@ or the project's allow-list in `.claude/settings.json` is ignored and every npm/
    `Round K+1: fix every defect in board/qa/NN-rK.md. Report: board/reports/NN-r(K+1).md.` → step 3.
    After 3 failed rounds, stop the slice and tell Arthur.
 6. `VERDICT: PASS` → merge:
-   1. SendMessage the dev: rebase on `main`, gate green, reply with the final SHA. A rebase with conflicts → one more
-      QA round on the new SHA.
+   1. SendMessage the dev: rebase on `main`, gate green, reply with the final SHA. Check
+      `git range-diff main <qa-sha> <final-sha>`: only rebased commits may appear. A new commit or a rebase with
+      conflicts → one more QA round on the new SHA.
    2. On `main`: `git merge --ff-only slice/NN-name`.
    3. Copy `board/qa/tests/NN/` to `test/qa/NN/`; `REPEAT=2 bash scripts/gate.sh` on `main` must be green.
    4. Commit (`slice NN: merged, QA rK pass`), `git tag slice-NN`.
@@ -94,7 +95,8 @@ earlier behaviour it changes on purpose under "Changes earlier behaviour".
 - **G4 Traps:** every trap the slice lists has a test; QA breaks at least one fix on purpose and sees its test fail.
 - **G5 Scope and hygiene:** nothing beyond the slice (`git diff main...<sha> --stat`); no fixed ports in tests; no
   Chromium/Xvfb left behind; known limits carry `shortcut:` comments; no secrets in the repo; `test/qa/` changed only
-  as the spec's "Changes earlier behaviour" says, one `test/qa:` commit per file, no check weakened.
+  as the spec's "Changes earlier behaviour" says, one `test/qa:` commit per file, no check weakened; the test plumbing
+  (`git diff main...<sha> -- package.json tsconfig*.json scripts`) still runs every test, `test/qa/` included.
 - **G6 Docs:** `blueprint.md` matches the behaviour (or says why not); `CLAUDE.md` Layout / Commands / Gotchas current.
 
 ## Verdict format (`board/qa/NN-rK.md`)

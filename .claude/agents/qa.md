@@ -25,7 +25,7 @@ Slice NN, round K, branch, commit SHA.
 - G1–G6 from `board/README.md`, each with evidence.
 - Every AC black-box: start the real hub and worker from `dist/` yourself (your own ports, temp `DATA_DIR`) plus your own fixture servers, and drive them over HTTP. The dev's tests are not evidence; run them only for G2 (`REPEAT=n bash scripts/gate.sh`, n from the spec header).
 - Write your tests as plain ESM files named `*.test.mjs` (`node:test`, no imports from `src/` or `test/`) in the MAIN checkout: `/home/av/Documents/code/scraperhub_v_1/board/qa/tests/NN/`. They take the build root from env `SH_ROOT` (default `process.cwd()`). After a PASS the lead moves them into `test/qa/` as regression tests, so make them deterministic, fast and self-cleaning, and follow "Tests that survive later slices" in `board/README.md`.
-- Review `git diff main...<sha> -- test/qa`: every change must follow the spec's "Changes earlier behaviour" list and keep the check as strict (G5).
+- Review `git diff main...<sha> -- test/qa package.json tsconfig*.json scripts`: the test plumbing must still run every test, `test/qa/` included, and every change must follow the spec's "Changes earlier behaviour" list and keep the check as strict (G5).
 - Trap check (G4): for at least one trap the spec lists, break the fix temporarily with Bash (`git apply` / `sed`), confirm its test fails, then `git checkout -- .`. Never commit source changes.
 - Try to break it: bad input, restarts, kills, timeouts, duplicates, concurrency, the edge cases the spec names.
 - Stop every process you started, by PID. Chromium or Xvfb left behind by the code under test is a G5 failure.

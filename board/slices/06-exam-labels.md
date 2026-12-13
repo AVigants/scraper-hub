@@ -43,7 +43,8 @@ Cloudflare / Turnstile exam tests (they need a public zone), proxy labels (07).
   with the browser worker online but busy → it stays queued.
 - **AC-06.6** The browser starts failing after the exam → `worker_error: browser_launch`; `browser` and `headful` are
   removed at once; the job goes to another capable worker for free; a re-exam runs; labels come back when it
-  passes. *Check:* `CHROME_PATH` = a wrapper script that execs Chromium until a flag file exists, and a small
+  passes. *Check:* `CHROME_PATH` = a wrapper script that execs Chromium while a flag file is absent and exits 1 while it
+  exists, and a small
   `BROWSER_IDLE_MS` so the next job relaunches.
 - **AC-06.7** 5 `network` failures in a row across 3 sites (closed ports on 127.0.0.1, 127.0.0.2, 127.0.0.3) → a
   re-exam runs (fleet shows a new exam time).
