@@ -3,6 +3,18 @@
 How the agent fleet builds ScraperHub v1. The lead follows all of it; the dev and QA agent files point to
 their parts.
 
+## 📌 Notices (everyone: read first)
+
+- **2026-12-13: the gate runs one at a time and has a time limit.** At 04:36 four test suites ran at once (load 15
+  on 8 threads); two were gates in the same dev worktree, each rebuilding `dist/` under the other.
+  - `scripts/gate.sh` takes a machine-wide lock. "another gate is running, waiting for it" is normal.
+  - A test run is killed after 600 s (`GATE_TIMEOUT_S`) with every process it started, and the gate is red. Hitting
+    it means a hang: find it, don't raise the limit.
+  - A test file must exit by itself after its last test ("Tests that survive later slices").
+  - Lead: don't re-run the gate in a dev's worktree (playbook step 3 changed).
+  - Slice 02: in `dist/test/browser-pool.test.js` every test passed, then the file failed at cleanup and never
+    exited, leaving 6 hub processes alive. Two slice 02 gate runs hung on it. It must be fixed before 02 can pass.
+
 ## Roles
 
 | Role | Who | Model, effort | Writes |
@@ -23,6 +35,7 @@ Enforced by config, not just asked:
 - Board files live in the main checkout, `/home/av/Documents/code/scraperhub_v_1/board/`, whichever worktree an
   agent runs in.
 - `.claude/hooks/test.sh` checks both hooks.
+- `scripts/gate.sh` runs one at a time (lock) and kills a test run after 600 s.
 
 ## Statuses
 
@@ -41,7 +54,8 @@ or the project's allow-list in `.claude/settings.json` is ignored and every npm/
 2. Dev round 1, in the background:
    `Slice NN round 1. Spec: board/slices/NN-name.md. Branch: slice/NN-name. Report: board/reports/NN-r1.md.`
    STATUS → `dev r1`.
-3. When the dev returns: read its report and run `bash scripts/gate.sh <its worktree>` yourself. Red, or a message
+3. When the dev returns: read its report and the last line for its branch in `.claude/state/gate.log`. Its finish
+   check already ran the gate on that state: don't run it again in its worktree. Not green, or a message
    starting with `BLOCKED:` → STATUS `blocked` / `gave-up` and tell Arthur. One retry with a fresh dev and a
    narrower brief is allowed first.
 4. QA round K, in the background, always a fresh agent:
@@ -86,6 +100,8 @@ earlier behaviour it changes on purpose under "Changes earlier behaviour".
 - More sites = more loopback addresses (127.0.0.2, 127.0.0.3 …): an IP host is its own site; list them in
   `SSRF_ALLOW_HOSTS`.
 - Knobs come from env or the test's own fixtures, never from editing source.
+- A test file exits by itself after its last test: kill and await every process a test starts (hub, worker, browser,
+  fixture server) in `t.after()`, also when the test fails. The gate kills a run after 600 s and counts it red.
 
 ## Passage criteria (QA: all six for a PASS)
 
