@@ -8,6 +8,7 @@ type Led = { ok: number; fail: number; streak: number; benchedUntil: number };
 
 const key = (ip: string, site: string) => `${ip}\0${site}`;
 
+// shortcut: ledger rows are never pruned (one per exit IP x site) and a restart forgets open gaps; prune by last_at when the table grows.
 // Everything keyed on (exit IP, site): the ledger (persisted: 3 blocks in a row bench the IP there), the pacing gap and the in-flight
 // count (memory only, in-flight rebuilt from running attempts at boot), and the host rules (persisted).
 @Injectable()

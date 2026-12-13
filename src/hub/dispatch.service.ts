@@ -26,6 +26,8 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   private readonly waiters = new Set<Waiter>(); // held claims
   private wake?: NodeJS.Timeout;
   private closing = false;
+  // shortcut: a queued job barred from every online exit (its retry waits for an IP that is gone) and a queued job on a benched site
+  // wait for their deadline or the bench's end; only new jobs and retries fail at once.
   // Jobs that were blocked on an exit IP: the IPs their retries must avoid (rebuilt from the attempts at boot).
   private readonly tried = new Map<string, Set<string>>();
 

@@ -61,7 +61,7 @@ const ipsOf = (j: any) => j.attempts.map((a: any) => a.exit_ip);
 const wk = (f: any, name: string) => f.workers.find((w: any) => w.name === name);
 const benchedOn = (f: any, name: string, site: string) => wk(f, name).exits.some((e: any) => e.benched.some((b: any) => b.site === site));
 
-test('AC-05.1 fleet shows a worker\'s exits and public IPs within 2 s of its first claim (trace and bare echo); same IP = one ledger', { timeout: 30_000 }, async () => {
+test('AC-05.1 fleet shows a worker\'s exits and public IPs within 2 s of its first claim (trace and bare echo); same IP = one ledger', { timeout: 11000 }, async () => {
   const s = await site();
   const c = await hub();
   await worker(c, 'wa', IP1, {}, 'trace', false); // the fleet check below has the 2 s
@@ -81,7 +81,7 @@ test('AC-05.1 fleet shows a worker\'s exits and public IPs within 2 s of its fir
   assert.equal(benchedOn(g, 'wc', '127.0.0.1'), false);
 });
 
-test('AC-05.1 fleet needs a client key; a worker with no exits in its claim has one direct exit with no IP', { timeout: 20_000 }, async () => {
+test('AC-05.1 fleet needs a client key; a worker with no exits in its claim has one direct exit with no IP', { timeout: 6000 }, async () => {
   const c = await hub({ CLAIM_HOLD_MS: '200' });
   assert.equal((await fetch(`${c.hub.url}/v1/fleet`)).status, 401);
   assert.equal((await fetch(`${c.hub.url}/v1/fleet`, { headers: { authorization: `Bearer ${c.workerKey}` } })).status, 403);
@@ -90,7 +90,7 @@ test('AC-05.1 fleet needs a client key; a worker with no exits in its claim has 
   assert.deepEqual(wk(f, 'w1').exits, [{ name: 'direct', pool: 'direct', country: null, public_ip: null, benched: [] }]);
 });
 
-test('AC-05.2 SLOTS=4, 6 jobs on site A with gap 1000: starts >= 1000 ms apart, never 2 in flight; site B runs alongside; all done within 8 s', { timeout: 30_000 }, async () => {
+test('AC-05.2 SLOTS=4, 6 jobs on site A with gap 1000: starts >= 1000 ms apart, never 2 in flight; site B runs alongside; all done within 8 s', { timeout: 23000 }, async () => {
   const a = await site('127.0.0.1');
   const b = await site('127.0.0.2');
   const w = await site('127.0.0.3');
@@ -112,7 +112,7 @@ test('AC-05.2 SLOTS=4, 6 jobs on site A with gap 1000: starts >= 1000 ms apart, 
   assert.equal(a.stats.peak, 1, 'two jobs of one site in flight on one IP');
 });
 
-test('AC-05.3 two IPs: site A starts alternate between them, each IP keeps its own gap; 6 jobs with gap 1000 done within 5 s', { timeout: 30_000 }, async () => {
+test('AC-05.3 two IPs: site A starts alternate between them, each IP keeps its own gap; 6 jobs with gap 1000 done within 5 s', { timeout: 16000 }, async () => {
   const a = await site();
   const s3 = await site('127.0.0.3');
   const c = await hub();
@@ -134,7 +134,7 @@ test('AC-05.3 two IPs: site A starts alternate between them, each IP keeps its o
   }
 });
 
-test('AC-05.4 two workers sharing one IP: no two starts on site A within the gap; 4 jobs done within 6 s', { timeout: 30_000 }, async () => {
+test('AC-05.4 two workers sharing one IP: no two starts on site A within the gap; 4 jobs done within 6 s', { timeout: 18000 }, async () => {
   const a = await site();
   const s3 = await site('127.0.0.3');
   const c = await hub();
@@ -150,7 +150,7 @@ test('AC-05.4 two workers sharing one IP: no two starts on site A within the gap
   for (const g of gaps(a.times)) assert.ok(g >= 950, `two starts ${g} ms apart`);
 });
 
-test('AC-05.5 host rules: gap_floor_ms beats a shorter gap_ms; max_parallel 2 lets 2 run at once; DELETE restores the defaults', { timeout: 40_000 }, async () => {
+test('AC-05.5 host rules: gap_floor_ms beats a shorter gap_ms; max_parallel 2 lets 2 run at once; DELETE restores the defaults', { timeout: 42000 }, async () => {
   const s3 = await site('127.0.0.3');
   const c = await hub();
   await worker(c, 'wa', IP1, { SLOTS: '4' });
@@ -196,7 +196,7 @@ test('AC-05.5 host rules: gap_floor_ms beats a shorter gap_ms; max_parallel 2 le
   assert.equal((await fetch(`${c.hub.url}/v1/hosts/not%20a%20host`, { headers: { authorization: `Bearer ${c.clientKey}` } })).status, 400);
 });
 
-test('AC-05.6 3 blocked in a row bench the IP on that site only: the fleet shows it within 1 s, A goes to the other IP, B still runs on the benched one', { timeout: 30_000 }, async () => {
+test('AC-05.6 3 blocked in a row bench the IP on that site only: the fleet shows it within 1 s, A goes to the other IP, B still runs on the benched one', { timeout: 12000 }, async () => {
   const a = await site('127.0.0.1');
   const b = await site('127.0.0.2');
   const c = await hub();
@@ -219,7 +219,7 @@ test('AC-05.6 3 blocked in a row bench the IP on that site only: the fleet shows
   assert.equal(benchedOn(await fleetOf(c), 'wa', '127.0.0.2'), false);
 });
 
-test('AC-05.6 an ok between blocks resets the streak', { timeout: 30_000 }, async () => {
+test('AC-05.6 an ok between blocks resets the streak', { timeout: 11000 }, async () => {
   const a = await site();
   const c = await hub();
   await worker(c, 'wa', IP1);
@@ -236,7 +236,7 @@ test('AC-05.6 an ok between blocks resets the streak', { timeout: 30_000 }, asyn
   await fleetWhen(c, (f) => benchedOn(f, 'wa', '127.0.0.1'), 1000, c.dead);
 });
 
-test('trap: max_parallel 1 per IP, so a burned site gets 3 blocks, not one per slot (SLOTS=4, 6 jobs)', { timeout: 30_000 }, async () => {
+test('trap: max_parallel 1 per IP, so a burned site gets 3 blocks, not one per slot (SLOTS=4, 6 jobs)', { timeout: 10000 }, async () => {
   const a = await site();
   const c = await hub();
   await worker(c, 'wa', IP1, { SLOTS: '4' });
@@ -247,7 +247,7 @@ test('trap: max_parallel 1 per IP, so a burned site gets 3 blocks, not one per s
   assert.equal(a.times.length, 3, `${a.times.length} requests reached the site: slots must not absorb blocks past the bench`);
 });
 
-test('AC-05.7 blocked on IP1: the retry runs on IP2 only (and not before another IP exists); stub workers', { timeout: 30_000 }, async () => {
+test('AC-05.7 blocked on IP1: the retry runs on IP2 only (and not before another IP exists); stub workers', { timeout: 7000 }, async () => {
   const c = await hub();
   const k2 = key(c.hub.dataDir, 'worker', 'w2').key!;
   const { id } = await submit(c, spec('http://127.0.0.1:9/x', { retry: { count: 2 } }));
@@ -267,7 +267,7 @@ test('AC-05.7 blocked on IP1: the retry runs on IP2 only (and not before another
   assert.deepEqual([job.status, job.attempts.map((x: any) => x.outcome), ipsOf(job)], ['done', ['blocked', 'ok'], [IP1, IP2]]);
 });
 
-test('AC-05.7 timeout / network / http_5xx retry on any exit (the same one too); count exhausted → failed with the last outcome and every attempt', { timeout: 30_000 }, async () => {
+test('AC-05.7 timeout / network / http_5xx retry on any exit (the same one too); count exhausted → failed with the last outcome and every attempt', { timeout: 6000 }, async () => {
   const c = await hub();
   const k = c.workerKey;
   for (const outcome of ['timeout', 'network', 'http_5xx']) {
@@ -294,7 +294,7 @@ test('AC-05.7 timeout / network / http_5xx retry on any exit (the same one too);
   assert.deepEqual(job.attempts.map((x: any) => [x.n, x.outcome]), [[1, 'http_5xx'], [2, 'http_5xx'], [3, 'http_5xx']]);
 });
 
-test('AC-05.7 no retry: retry.on without blocked; http_4xx even when listed; script_error and refused; retry.count 0', { timeout: 30_000 }, async () => {
+test('AC-05.7 no retry: retry.on without blocked; http_4xx even when listed; script_error and refused; retry.count 0', { timeout: 6500 }, async () => {
   const c = await hub();
   const k2 = key(c.hub.dataDir, 'worker', 'w2').key!;
   await claimAs(c, k2, [IP2]); // a second IP is there, so a block could be retried
@@ -316,7 +316,7 @@ test('AC-05.7 no retry: retry.on without blocked; http_4xx even when listed; scr
   }
 });
 
-test('AC-05.7 end to end: a block on one IP is retried on the other within 2 s; a timeout is retried and succeeds', { timeout: 30_000 }, async () => {
+test('AC-05.7 end to end: a block on one IP is retried on the other within 2 s; a timeout is retried and succeeds', { timeout: 12000 }, async () => {
   const a = await site();
   const s3 = await site('127.0.0.3');
   const c = await hub();
@@ -335,7 +335,7 @@ test('AC-05.7 end to end: a block on one IP is retried on the other within 2 s; 
   assert.deepEqual([t.status, t.attempts.map((x: any) => x.outcome)], ['done', ['timeout', 'ok']]);
 });
 
-test('AC-05.8 one IP: a blocked job ends failed / blocked after one attempt within 3 s; once the IP is benched on A a new A job fails no_capable_worker at submit', { timeout: 30_000 }, async () => {
+test('AC-05.8 one IP: a blocked job ends failed / blocked after one attempt within 3 s; once the IP is benched on A a new A job fails no_capable_worker at submit', { timeout: 9000 }, async () => {
   const a = await site('127.0.0.1');
   const b = await site('127.0.0.2');
   const c = await hub();
@@ -360,7 +360,7 @@ test('AC-05.8 one IP: a blocked job ends failed / blocked after one attempt with
   // a cached answer is still served from a benched site: no execution needed
 });
 
-test('AC-05.9 a priority job for a site in its gap starts when the gap ends (±100 ms), ahead of bulk jobs for that site', { timeout: 30_000 }, async () => {
+test('AC-05.9 a priority job for a site in its gap starts when the gap ends (±100 ms), ahead of bulk jobs for that site', { timeout: 25000 }, async () => {
   const a = await site();
   const s3 = await site('127.0.0.3');
   const c = await hub();
@@ -378,7 +378,7 @@ test('AC-05.9 a priority job for a site in its gap starts when the gap ends (±1
   assert.ok(g >= 1900 && g <= 2150, `the priority job started ${g} ms after the first (gap 2000)`);
 });
 
-test('AC-05.10 only pacing-gated jobs queued: a worker sends at most 2 claims per gap opening (counting proxy, 10 s)', { timeout: 40_000 }, async () => {
+test('AC-05.10 only pacing-gated jobs queued: a worker sends at most 2 claims per gap opening (counting proxy, 10 s)', { timeout: 38000 }, async () => {
   const a = await site();
   const s3 = await site('127.0.0.3');
   const c = await hub();
@@ -401,7 +401,7 @@ test('AC-05.10 only pacing-gated jobs queued: a worker sends at most 2 claims pe
   assert.ok(claims <= 2 * openings, `${claims} claims for ${openings} gap openings`);
 });
 
-test('AC-05.11 ledger and host rules survive a hub restart (back within 5 s); a bench expires within 1 s of its end', { timeout: 40_000 }, async () => {
+test('AC-05.11 ledger and host rules survive a hub restart (back within 5 s); a bench expires within 1 s of its end', { timeout: 32000 }, async () => {
   const a = await site();
   const c = await hub({ BENCH_MS: '2500' });
   await worker(c, 'wa', IP1);
@@ -433,7 +433,7 @@ test('AC-05.11 ledger and host rules survive a hub restart (back within 5 s); a 
   assert.equal((await res.json()).error.class, 'no_capable_worker');
 });
 
-test('AC-05.12 the worker re-checks its public IP every EXIT_CHECK_MS: a changed answer shows in the fleet within 2 x EXIT_CHECK_MS + 1 s', { timeout: 20_000 }, async () => {
+test('AC-05.12 the worker re-checks its public IP every EXIT_CHECK_MS: a changed answer shows in the fleet within 2 x EXIT_CHECK_MS + 1 s', { timeout: 9000 }, async () => {
   const c = await hub();
   const w = await worker(c, 'wa', IP1, { EXIT_CHECK_MS: '500' });
   await fleetWhen(c, (f) => wk(f, 'wa')?.exits[0]?.public_ip === IP1, 2000, c.dead);
@@ -443,7 +443,7 @@ test('AC-05.12 the worker re-checks its public IP every EXIT_CHECK_MS: a changed
   assert.ok(Date.now() - t0 <= 2000, `took ${Date.now() - t0} ms`);
 });
 
-test('N1 (slice 01 QA) a target answering 407 is blocked, not network', { timeout: 20_000 }, async () => {
+test('N1 (slice 01 QA) a target answering 407 is blocked, not network', { timeout: 7500 }, async () => {
   const a = await site();
   const c = await hub();
   await worker(c, 'wa', IP1);
