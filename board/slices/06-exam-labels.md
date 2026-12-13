@@ -62,6 +62,12 @@ when a worker or hub it depends on has exited.
   (a priority job nobody can take) need a capable worker that is busy (as in AC-06.5) to keep jobs queued, or assert
   the new outcome.
 
+- Lead, 2026-12-14 (dev r1 questions):
+  - `no_capable_worker` at submit applies only while at least one worker is online; with none online the job queues
+    (a hub restart or submit-before-claim tests must not fail jobs). An ungraded worker counts as capable. Accepted.
+  - Hub knob `EXAM_OFF=1` (skip the exam, trust declared labels) for earlier tests' harnesses, like slice 05's
+    `MAX_PARALLEL`; slice 06's own tests run with the exam on. Accepted.
+
 ## Traps
 - An alpha worker with a dead browser looked alive for 4 days while failing every job (X auth) → AC-06.3, AC-06.6.
 - A MITM'd network failed every https site → AC-06.7.
