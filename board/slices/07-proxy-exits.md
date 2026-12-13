@@ -21,6 +21,10 @@ carry between jobs that share an exit and user agent, and never leak across cook
 - Exam: per exit, the IP echo (`EXIT_IP_URL`) through that exit earns `proxy:<pool>`; tests point it at a local echo.
 - Tests use local SOCKS shims (port `../serp-api/test/socks-shim.js`); live Mullvad only in an opt-in `LIVE=1` test.
 
+- Carry-over from slice 02: the browser engine SSRF-checks only the first URL. Check every navigation and redirect
+  in the browser too (request interception on document requests, same rules as the http engine's per-hop check), with a
+  fixture test: a page that redirects to a refused address ends `refused`.
+
 ## Out of scope
 Paid residential providers (exits stay pluggable), named sessions.
 
