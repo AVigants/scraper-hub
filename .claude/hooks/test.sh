@@ -7,6 +7,9 @@ expect() { # expect <exit code> <label> <command...>
   "$@" >/dev/null 2>&1; local got=$?
   if [ "$got" = "$want" ]; then echo "ok   $label"; else echo "FAIL $label (exit $got, want $want)"; FAILS=$((FAILS + 1)); fi
 }
+guardbg() { # guardbg <agent_type> <command>: a Bash call with run_in_background
+  jq -nc --arg a "$1" --arg v "$2" '{agent_type: $a, tool_name: "Bash", cwd: "/", tool_input: {command: $v, run_in_background: true}}' | node "$HOOKS/guard.mjs"
+}
 guard() { # guard <agent_type> <tool> <path or command> [cwd]
   local key=file_path; [ "$2" = Bash ] && key=command
   jq -nc --arg a "$1" --arg t "$2" --arg k "$key" --arg v "$3" --arg c "${4:-/}" '{agent_type: $a, tool_name: $t, cwd: $c, tool_input: {($k): $v}}' | node "$HOOKS/guard.mjs"
@@ -48,6 +51,13 @@ expect 0 "qa reads src"                            guard qa Read "$W/src/hub/app
 expect 2 "qa reads a dev report"                   guard qa Read "$R/board/reports/00-r1.md"
 expect 2 "qa cats a dev report"                    guard qa Bash "cat ../../board/reports/00-r1.md"
 expect 0 "qa runs the gate"                        guard qa Bash "REPEAT=2 bash scripts/gate.sh"
+expect 2 "background wait loop without a deadline" guardbg qa 'until grep -q GREEN /tmp/x.out; do sleep 10; done; tail /tmp/x.out'
+expect 0 "background wait loop under timeout"      guardbg qa "timeout 300 bash -c 'until grep -q GREEN /tmp/x.out; do sleep 5; done'"
+expect 0 "foreground wait loop (tool timeout)"     guard qa Bash 'until grep -q GREEN /tmp/x.out; do sleep 5; done'
+expect 2 "pgrep -f matches its own shell"          guard qa Bash 'until grep -q x /tmp/a && ! pgrep -f "scripts/gate.sh"; do sleep 1; done'
+expect 2 "pgrep -af too"                           guard "" Bash 'pgrep -af chromium | wc -l'
+expect 0 "pgrep -f with the bracket trick"         guard qa Bash "pgrep -f '[s]cripts/gate.sh'"
+expect 0 "pgrep by exact name"                     guard dev Bash "pgrep -x chromium"
 expect 0 "lead writes STATUS"                      guard "" Write "$R/board/STATUS.md"
 expect 0 "other agents pass"                       guard Explore Read "$R/board/reports/00-r1.md"
 

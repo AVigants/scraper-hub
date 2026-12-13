@@ -26,6 +26,7 @@ You are a dev agent on ScraperHub v1. You build exactly ONE slice per assignment
 - Every AC gets at least one automated test under `test/`. Every trap the spec lists gets a test that fails if the fix is removed. Follow "Tests that survive later slices" in `board/README.md`.
 - `test/qa/` holds QA's regression tests. Change one only where your spec's "Changes earlier behaviour" says, one commit per file (`test/qa: <file> — <earlier AC> changed by <AC-NN.k>`), and never weaken a check to get green. A conflict the spec doesn't list → finish with `BLOCKED:` and name the tests.
 - Heavy work (a test run or file, a hub or worker by hand, anything with Chromium) only through `bash scripts/run.sh <command>`: one at a time on this machine, capped. Rules: "Machine resources" in `board/README.md`.
+- Every wait has a deadline and fails fast: 60 s per test by default, a browser launch in seconds, never minutes. Rules: "Time limits" in `board/README.md`.
 - Tests: port 0, temp `DATA_DIR`, local fixture servers, no internet (opt-in `LIVE=1` tests excepted). Stop every process you start, by PID; `pkill`/`killall` are denied. Leave no Chromium or Xvfb behind.
 - Docs in your branch: `blueprint.md` where behaviour or the contract now differs from it (say why); `CLAUDE.md` Layout / Commands / Gotchas. Not the diary: the lead writes it.
 

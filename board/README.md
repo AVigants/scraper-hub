@@ -5,6 +5,11 @@ their parts.
 
 ## 📌 Notices (everyone: read first)
 
+- **2026-12-13 (3): everything has a time limit.** Arthur: hangs were noticed far too late. QA 02 r2 left a background
+  loop that can never end (`until … ! pgrep -f "scripts/gate.sh"`: pgrep matched its own shell, and there was no
+  deadline). A dead browser launch took 25–41 s to show. A hang inside a test showed only when the 600 s run cap fired.
+  Now: 60 s per test by default, test files exit after their last test, background wait loops need `timeout`,
+  `pgrep -f` needs a bracketed pattern. Read "Time limits" below.
 - **2026-12-13 (2): every heavy run goes through `scripts/run.sh`.** At 04:58 dev 02 ran a REPEAT=3 gate plus two
   more test runs at once, to reproduce a hang "under load", while dev 04's suite ran 7 test files in parallel: 65 hub
   and worker processes, about 8 GB, plus Chromium. Worktrees made before 6139656 ran their old `gate.sh`, with no lock.
@@ -44,6 +49,9 @@ Enforced by config, not just asked:
 - Board files live in the main checkout, `/home/av/Documents/code/scraperhub_v_1/board/`, whichever worktree an
   agent runs in.
 - `.claude/hooks/test.sh` checks both hooks.
+- Time limits: `package.json` and `run.sh` give every `node --test` 60 s per test and make test files exit after their
+  last test; `run.sh` names what outlived a run. The guard refuses background wait loops without `timeout` and
+  `pgrep -f` without a bracketed pattern.
 - `scripts/run.sh` runs heavy work one at a time (lock), capped at 5 CPUs and 8 GB, killed after 600 s, and kills
   its whole cgroup after; `scripts/gate.sh` runs every test run through it. The guard refuses heavy commands that go
   through neither, and devs can't edit either script (Machine resources).
@@ -65,6 +73,23 @@ One laptop: 8 threads, 15 GB. Arthur works on it, and 2 devs and 1 QA share it. 
   Stop it by killing that `run.sh` by PID: it takes everything with it.
 - `package.json` runs at most 3 test files at once: `node --test --test-concurrency=3 …`.
 - Light work runs freely: `npm run build`, git, reading, grep.
+
+## Time limits (everything has one)
+
+A hang must show in seconds, not when a 10-minute cap fires.
+- Every test has a limit: 60 s by default (`--test-timeout=60000` in `package.json`; `run.sh` adds it to any
+  `node --test`). A test that needs longer sets `{ timeout }` to at most 3× its normal time: a 9 s test doesn't get 300 s.
+- A test file exits after its last test even if something leaks (`--test-force-exit`). `run.sh` then kills the leftovers
+  and names them ("outlived the run"). A leak is still a defect: fix it.
+- Every wait in code and tests has a deadline, and fails at once when what it waits for is already dead:
+  - a browser launch takes seconds, not minutes. A Chromium that exits or can't spawn fails the launch immediately, and
+    a hung launch fails at its deadline;
+  - a child process's exit, an HTTP call, a fixture server's start;
+  - a poll for a job's state stops when the worker it depends on has died.
+- Agents: every wait loop has a deadline (`timeout 300 bash -c 'until …; do sleep 5; done'`) and waits on a PID or a
+  log's end line. Never `pgrep -f <pattern>` without brackets: the Bash tool runs your command text in `bash -c`, so
+  the pattern always matches your own shell. Bracket it: `pgrep -f '[s]cripts/gate.sh'`.
+- `run.sh`'s 600 s and the lock's 15 min wait are last resorts, not the way a hang gets found.
 
 ## Statuses
 
@@ -129,6 +154,7 @@ earlier behaviour it changes on purpose under "Changes earlier behaviour".
 - More sites = more loopback addresses (127.0.0.2, 127.0.0.3 …): an IP host is its own site; list them in
   `SSRF_ALLOW_HOSTS`.
 - Knobs come from env or the test's own fixtures, never from editing source.
+- A wait in a test has a deadline and stops at once when a process it needs has died (Time limits).
 - A test file exits by itself after its last test: kill and await every process a test starts (hub, worker, browser,
   fixture server) in `t.after()`, also when the test fails. `run.sh` kills a run after 600 s or over 8 GB; the gate counts it red.
 
