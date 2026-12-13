@@ -9,7 +9,7 @@
 | 02 | Browser engine | worker | 01 | dev r1 | 1 | fix in (Chromium tree kill, cleanup); gate after merging main |
 | 03 | Batches, lanes, long-poll | hub | 01 | merged | 1 | QA r1 pass, tag slice-03 |
 | 03b | Test stability (test-only) | tests | 03 | merged | 1 | QA r1 pass, tag slice-03b |
-| 04 | Cache + dedup | hub | 03 | dev r2 | 2 | QA r1 paused (PENDING): only G2 flake (fixed by 03b) + D1 RETENTION_HOURS in .env.example |
+| 04 | Cache + dedup | hub | 03 | qa r2 | 2 | gate green f109085 |
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | todo | | |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | todo | | |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
