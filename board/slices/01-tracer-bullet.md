@@ -74,6 +74,12 @@ Browser engine, batches, priority, long-poll, cache, retries, exits, exam, BigQu
   running one comes back once its lease expires; nothing lost.
 - **AC-01.14** Every timestamp on the wire is ISO 8601 UTC.
 
+## Changes earlier behaviour
+- The worker stub is replaced by the real worker (In scope: Worker, AC-01.3). `test/qa/00/scaffold.test.mjs`
+  "worker stub exits non-zero with \"not built yet\"" becomes: the worker started with no env exits non-zero and
+  says `HUB_URL is required`.
+- `config()` gains fields (`leaseMs`, `ssrfAllowHosts`): tests that compare the whole config object add them.
+
 ## Traps
 - Big result POSTs through Cloudflare came back 502 → idempotent retries (AC-01.9).
 - Locale-formatted dates on the wire broke a caller → ISO only (AC-01.14).
