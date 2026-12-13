@@ -3,7 +3,7 @@
 | # | Slice | Track | Depends on | Status | Round | Notes |
 |---|---|---|---|---|---|---|
 | 00 | Scaffold | core | — | merged | 1 | QA r1 pass, tag slice-00 |
-| 01 | Tracer bullet (http engine) | core | 00 | dev r1 | 1 | |
+| 01 | Tracer bullet (http engine) | core | 00 | qa r1 | 1 | gate green 76da6f1 (AC-01.6 flake fixed) |
 | 02 | Browser engine | worker | 01 | todo | | |
 | 03 | Batches, lanes, long-poll | hub | 01 | todo | | |
 | 04 | Cache + dedup | hub | 03 | todo | | |
