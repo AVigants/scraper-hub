@@ -256,7 +256,7 @@ safe. Result bodies are gzip-encoded.
     (rebrowser never enables the runtime domain: it is a bot signal).
   - Cookies a job brings are deleted from the shared jar after the job; cookies the site sets stay (per-UA contexts: slice 07).
   - `worker_error` is re-queued by the hub without a new attempt budget, up to 3 times per job; the 4th ends `failed`.
-  - Worker knobs: `CHROME_PATH`, `BROWSER_IDLE_MS` (300000), `CHALLENGE_BUDGET_MS` (30000), `PROTOCOL_TIMEOUT_MS` (30000).
+  - Worker knobs: `CHROME_PATH`, `BROWSER_IDLE_MS` (300000), `CHALLENGE_BUDGET_MS` (30000), `PROTOCOL_TIMEOUT_MS` (30000), `LAUNCH_TIMEOUT_MS` (30000: a launch that misses it, or whose Chromium exits right after spawn, is a `worker_error` at once, not after chrome-launcher's ~25 s DevTools polling).
 - `http` engine: native fetch through the exit (serp-api's SOCKS5 undici dispatcher), same headers, cookies, UA and classification.
   Redirects are followed by hand (max 10) with the SSRF re-check on every hop, so a redirect into private space ends `refused`; a cross-origin hop drops `cookie` and `authorization`.
 

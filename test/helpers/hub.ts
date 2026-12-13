@@ -57,7 +57,8 @@ export function key(dataDir: string, ...args: string[]) {
   return { status: r.status, stdout: r.stdout, stderr: r.stderr, key: r.stdout.match(/sh[kw]_\S+/)?.[0] };
 }
 
-export type Worker = { pid: number; kill: (signal?: NodeJS.Signals) => Promise<void> };
+// exited(): how the worker ended when the test did not stop it itself (null while it runs or after Worker.kill)
+export type Worker = { pid: number; kill: (signal?: NodeJS.Signals) => Promise<void>; exited: () => string | null };
 
 // A real worker process. Parent WORKER_* env never leaks in; POLL_MS is short so tests are quick.
 export async function startWorker(hubUrl: string, workerKey: string, extra: Record<string, string> = {}): Promise<Worker> {
@@ -77,10 +78,13 @@ export async function startWorker(hubUrl: string, workerKey: string, extra: Reco
     child.on('exit', () => reject(new Error('worker exited early:\n' + out)));
   });
   child.removeAllListeners('exit');
+  let stopped = false;
   return {
     pid: child.pid!,
+    exited: () => (!stopped && (child.exitCode !== null || child.signalCode !== null) ? `worker ${child.pid} exited (code ${child.exitCode}, signal ${child.signalCode}); last output:\n${out.slice(-600)}` : null),
     kill: (signal = 'SIGTERM') =>
       new Promise((resolve) => {
+        stopped = true;
         if (child.exitCode !== null || child.signalCode !== null) return resolve();
         child.once('exit', () => resolve());
         const force = setTimeout(() => child.kill('SIGKILL'), 20_000); // a worker that ignores SIGTERM must not hang the test file

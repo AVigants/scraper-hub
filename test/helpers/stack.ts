@@ -27,6 +27,7 @@ export function makeStack() {
       tmps.push(tmp);
       const worker = await startWorker(c.hub.url, c.workerKey, { WORKER_NAME: 'w1', SSRF_ALLOW_HOSTS: '127.0.0.1', TMPDIR: tmp, ...workerEnv });
       workers.push(worker);
+      c.dead = () => worker.exited();
       return Object.assign(c, { worker });
     },
     run: async (c: Ctx, spec: object, ms?: number) => {

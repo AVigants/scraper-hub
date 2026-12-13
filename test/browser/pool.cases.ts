@@ -141,7 +141,7 @@ test('the browser\'s first tab is never used or closed: each job gets a fresh ta
   assert.deepEqual((await pages()).map((p) => p.id), [first.id], 'only the first tab is left: every job tab was closed');
 });
 
-test('a browser that cannot be spawned (missing, a directory, bad shebang, CRLF shebang, not executable) is a launch error: worker_error, re-queued free, 4 attempts, the worker survives', async () => {
+test('a browser that cannot be spawned (missing, a directory, bad shebang, CRLF shebang, not executable) is a launch error: worker_error, re-queued free, 4 attempts, the worker survives', { timeout: 28_000 }, async () => {
   const s = await t.site();
   const dir = tempDir();
   t.dirs.push(dir);
@@ -155,7 +155,7 @@ test('a browser that cannot be spawned (missing, a directory, bad shebang, CRLF 
   ];
   for (const path of paths) {
     const c = await t.stack({ CHROME_PATH: path });
-    const job = await run(c, { engine: 'browser', url: s.url + uniq('/static') }, 60_000);
+    const job = await run(c, { engine: 'browser', url: s.url + uniq('/static') }, 15_000);
     assert.equal(job.status, 'failed', path);
     assert.equal(job.error.class, 'worker_error', path);
     assert.match(job.error.message, /cannot launch the browser/, path);
@@ -163,4 +163,48 @@ test('a browser that cannot be spawned (missing, a directory, bad shebang, CRLF 
     assert.ok(alive(c.worker.pid), `the worker survives ${path}`);
     assert.equal(browsersOf(c.worker.pid).length, 0, `no browser is left running after ${path}`); // the shared Xvfb may be up
   }
+});
+
+test('AC-02.16 a Chromium that exits at once (/bin/false) fails the launch at once: 4 attempts, failed / worker_error, ≤ 10 s in total', { timeout: 8000 }, async () => {
+  const s = await t.site();
+  const c = await t.stack({ CHROME_PATH: '/bin/false' });
+  const t0 = Date.now();
+  const job = await run(c, { engine: 'browser', url: s.url + uniq('/static') }, 7000);
+  const took = Date.now() - t0;
+  console.log(`AC-02.16 /bin/false: 4 attempts in ${took} ms`);
+  assert.equal(job.status, 'failed');
+  assert.equal(job.error.class, 'worker_error');
+  assert.equal(job.attempts.length, 4);
+  assert.ok(took <= 10_000, `took ${took} ms`);
+  assert.ok(alive(c.worker.pid));
+  assert.equal(browsersOf(c.worker.pid).length, 0);
+});
+
+test('AC-02.16 a hung launch (a fake binary that sleeps) ends worker_error within LAUNCH_TIMEOUT_MS + 2 s per attempt, and its processes are killed', { timeout: 23_000 }, async () => {
+  const s = await t.site();
+  const dir = tempDir();
+  t.dirs.push(dir);
+  writeFileSync(`${dir}/hang.sh`, '#!/bin/sh\nsleep 300\n', { mode: 0o755 });
+  const c = await t.stack({ CHROME_PATH: `${dir}/hang.sh`, LAUNCH_TIMEOUT_MS: '1500' });
+  const t0 = Date.now();
+  const job = await run(c, { engine: 'browser', url: s.url + uniq('/static'), browser: { headless: true } }, 20_000);
+  const took = Date.now() - t0;
+  console.log(`AC-02.16 hung launch: 4 attempts in ${took} ms`);
+  assert.equal(job.status, 'failed');
+  assert.equal(job.error.class, 'worker_error');
+  assert.match(job.error.message, /no DevTools endpoint after 1500 ms/);
+  assert.equal(job.attempts.length, 4);
+  assert.ok(took <= 4 * (1500 + 2000), `took ${took} ms`);
+  assert.ok(alive(c.worker.pid));
+  assert.deepEqual(descendants(c.worker.pid).filter((p) => /hang\.sh|sleep/.test(p.cmd)).map((p) => p.pid), [], 'the fake binary and its sleep are killed');
+});
+
+test('AC-02.16 a job wait stops as soon as the worker it depends on exits, and says so', { timeout: 5000 }, async () => {
+  const s = await t.site();
+  const c = await t.stack();
+  process.kill(c.worker.pid, 'SIGKILL');
+  await until(() => !alive(c.worker.pid), 3000);
+  const t0 = Date.now();
+  await assert.rejects(run(c, { engine: 'browser', url: s.url + uniq('/static') }, 4000), /worker \d+ exited \(code null, signal SIGKILL\)/);
+  assert.ok(Date.now() - t0 < 5000, `took ${Date.now() - t0} ms`);
 });

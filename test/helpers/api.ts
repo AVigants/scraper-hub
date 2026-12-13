@@ -18,6 +18,7 @@ export type Ctx = {
   result: (attemptId: string, extra?: object) => Promise<any>;
   waitFor: (id: string, pred: (job: any) => boolean, ms?: number) => Promise<any>;
   wait: (id: string, ms?: number) => Promise<any>;
+  dead?: () => string | null; // set when the job needs a worker: a wait stops, naming the exit, once that worker is gone
 };
 
 // A hub plus a client key and a worker key ("w1"), with small request helpers.
@@ -51,6 +52,8 @@ export function bind(hub: Hub, dataDir: string, names = { client: 'ducky', worke
       for (;;) {
         const job = await (await ctx.get(id)).json();
         if (pred(job)) return job;
+        const dead = ctx.dead?.();
+        if (dead) throw new Error(`${dead}\nwhile waiting on ${id}: ${JSON.stringify(job).slice(0, 300)}`);
         if (Date.now() > end) throw new Error(`timed out waiting on ${id}: ${JSON.stringify(job).slice(0, 500)}`);
         await sleep(50);
       }

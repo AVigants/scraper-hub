@@ -35,7 +35,7 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
   and hand-started hubs/workers. Details: board/README.md "Machine resources".
 - `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`, then `dist/test/browser/*.chromium.js` alone (Chromium-heavy: next to other files it starved their timing tests), then `dist/test/bench/*.bench.js` alone: timing benchmarks are `test/bench/*.bench.ts` (not `.test.`, so the parallel glob skips them) so no other file's load skews them).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
-  `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`; needs Chromium and Xvfb).
+  `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`, `LAUNCH_TIMEOUT_MS`; needs Chromium and Xvfb).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
 - Hub: `GET /v1/health` (open), `GET /v1/whoami`, client routes `POST /v1/jobs[?wait=s]` (one job or `{ jobs: [...] }` ≤ 1000), `GET /v1/jobs/:id[?wait=s]`,
   `DELETE /v1/jobs/:id`, `GET` / `DELETE /v1/batches/:id` (Bearer client key),
@@ -80,6 +80,9 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
 - Browser worker: never rely on `DISPLAY` / `WAYLAND_DISPLAY` (the worker starts its own Xvfb and strips Wayland from Chromium's env); a test
   that SIGKILLs a worker leaves its Chromium + Xvfb behind: stop workers with SIGTERM. `/proc/<chromium>/environ` is unreadable (Chromium
   rewrites it); find Chromium by `--user-data-dir=` (profiles live in the worker's `TMPDIR`).
+- Browser launch: chrome-launcher polls DevTools ~25 s and ignores a Chromium that already died, so `launch()` also watches `<profile>/chrome.pid`
+  (dead → fail at once) and a `LAUNCH_TIMEOUT_MS` deadline. Test stacks (`makeStack`) set `ctx.dead`: `waitFor` fails naming the worker's exit
+  instead of waiting out its own timeout. A test that runs a launch-failure case sets `LAUNCH_TIMEOUT_MS` low and a `{ timeout }` ≤ 3× its measured time.
 - rebrowser-puppeteer never calls `Runtime.enable`: `page.on('console' | 'pageerror')` is silent, use a CDP session.
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 

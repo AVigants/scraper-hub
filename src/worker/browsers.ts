@@ -14,6 +14,9 @@ const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/chromium-browser';
 const BROWSER_IDLE_MS = Number(process.env.BROWSER_IDLE_MS) || 300_000;
 // a hung CDP call (renderer stuck mid-job) otherwise blocks for puppeteer's 180 s default
 const PROTOCOL_TIMEOUT_MS = Number(process.env.PROTOCOL_TIMEOUT_MS) || 30_000;
+// a launch takes seconds: past this it fails (worker_error) and its Chromium is killed
+const LAUNCH_TIMEOUT_MS = Number(process.env.LAUNCH_TIMEOUT_MS) || 30_000;
+const LAUNCH_POLL_MS = 100;
 const CLOSE_BOUND_MS = 5000;
 const RELEASE_BOUND_MS = 3000;
 const KILL_TRIES = 200; // × 50 ms
@@ -96,6 +99,20 @@ function seedProfile() {
   return dir;
 }
 
+const readFileSyncOr = (path: string) => {
+  try {
+    return readFileSync(path, 'utf8');
+  } catch {
+    return '';
+  }
+};
+
+// Not gone and not a zombie (a child of ours that exited stays a zombie until node reaps it).
+function processAlive(pid: number) {
+  const stat = readFileSyncOr(`/proc/${pid}/stat`);
+  return !!stat && stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z';
+}
+
 // Every live (non-zombie) process of a browser: the ones with its profile dir anywhere in their command line (crashpad: --database=), plus all their descendants (GPU, utility and
 // renderer helpers, which do not all carry it). Chromium's children may be spawned while we look, so callers loop until it is empty.
 function profilePids(profile: string): number[] {
@@ -140,10 +157,21 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
   const display = headless ? null : await xvfbDisplay();
   const profile = seedProfile();
   let onSpawnError!: (e: Error) => void;
+  let watch: NodeJS.Timeout | undefined;
+  let deadline: NodeJS.Timeout | undefined;
   try {
     const { connect } = createRequire(import.meta.url)('puppeteer-real-browser') as { connect: (o: object) => Promise<{ browser: Browser }> };
     const spawnFailed = new Promise<never>((_, reject) => SPAWN_WAITERS.add((onSpawnError = (e) => reject(new Error(`cannot launch the browser: ${e.message} (CHROME_PATH=${CHROME_PATH})`)))));
-    const { browser } = await Promise.race([spawnFailed, connect({
+    // chrome-launcher writes <profile>/chrome.pid right after spawn and then polls DevTools for ~25 s: a Chromium that exits
+    // meanwhile (/bin/false, a crash on start) must fail the launch at once, and a hung one at the deadline.
+    const failed = new Promise<never>((_, reject) => {
+      watch = setInterval(() => {
+        const pid = Number(readFileSyncOr(join(profile, 'chrome.pid')));
+        if (pid && !processAlive(pid)) reject(new Error(`cannot launch the browser: it exited right after it started (CHROME_PATH=${CHROME_PATH})`));
+      }, LAUNCH_POLL_MS);
+      deadline = setTimeout(() => reject(new Error(`cannot launch the browser: no DevTools endpoint after ${LAUNCH_TIMEOUT_MS} ms (CHROME_PATH=${CHROME_PATH})`)), LAUNCH_TIMEOUT_MS);
+    });
+    const connecting = connect({
       ignoreAllFlags: true,
       disableXvfb: true,
       turnstile: true,
@@ -155,7 +183,9 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
         envVars: display ? { ...process.env, DISPLAY: display, WAYLAND_DISPLAY: undefined, XDG_SESSION_TYPE: 'x11' } : process.env, // Fedora's wrapper goes native Wayland when WAYLAND_DISPLAY is set: that would open on the desktop
       },
       connectOption: { defaultViewport: null, protocolTimeout: PROTOCOL_TIMEOUT_MS },
-    })]);
+    });
+    connecting.catch(() => {}); // when the race is lost, prb's own late rejection is not news
+    const { browser } = await Promise.race([spawnFailed, failed, connecting]);
     browser.on('disconnected', () => {
       if (POOL.get(entry.key) === entry) POOL.delete(entry.key);
       clearTimeout(entry.timer);
@@ -167,6 +197,8 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
     throw e;
   } finally {
     SPAWN_WAITERS.delete(onSpawnError);
+    clearInterval(watch);
+    clearTimeout(deadline);
   }
 }
 
