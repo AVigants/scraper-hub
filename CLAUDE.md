@@ -33,7 +33,7 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
   with Chromium). One at a time machine-wide, own cgroup capped at 5 CPUs / 8 GB / no swap, killed after 600 s
   (`RUN_TIMEOUT_S`), whole cgroup killed afterwards. `gate.sh` uses it. The guard refuses bare `node --test`, `npm test`
   and hand-started hubs/workers. Details: board/README.md "Machine resources".
-- `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/*.test.js` (top level only) and `test/qa/**/*.test.mjs`, then `dist/test/bench/*.test.js` alone: timing benchmarks live in `test/bench/` so no other file's load skews them).
+- `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`, then `dist/test/bench/*.bench.js` alone: timing benchmarks are `test/bench/*.bench.ts` (not `.test.`, so the parallel glob skips them) so no other file's load skews them).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
   `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).

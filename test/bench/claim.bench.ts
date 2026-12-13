@@ -1,4 +1,4 @@
-// Timing benchmark, run ALONE by `npm test` (after the parallel files): a p95 measured while other test files hog the CPU
+// Timing benchmark (a .bench file, not .test: the parallel glob skips it), run ALONE by `npm test` (after the parallel files): a p95 measured while other test files hog the CPU
 // measures their load, not the claim path. Seeding the 50,000 jobs happens outside the timed loop.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
