@@ -21,7 +21,7 @@ const run = async (path, extra = {}) => {
 
 test('AC-01.3 happy path: 202, done within 5 s with the full result shape', async () => {
   const t0 = Date.now();
-  const r = await A.submit({ url: uniq(site.url + '/static'), engine: 'http' });
+  const r = await A.submit(spec(uniq(site.url + '/static'))); // slice 05: a default 1-3 s gap here would hold the next test's first job
   assert.equal(r.status, 202);
   assert.deepEqual(Object.keys(r.json).sort(), ['id', 'status']);
   assert.equal(r.json.status, 'queued');
