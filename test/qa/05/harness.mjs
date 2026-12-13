@@ -40,7 +40,7 @@ export const kill = (h) =>
 
 // The hub keeps the real defaults (max_parallel 1, bench 1 h) unless env says otherwise.
 export async function startHub({ dataDir = tmp(), env = {} } = {}) {
-  const child = spawn('node', [HUB], { env: baseEnv({ DATA_DIR: dataDir, PORT: '0', SSRF_ALLOW_HOSTS: '127.0.0.1,127.0.0.2,127.0.0.3', ...env }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('node', [HUB], { env: baseEnv({ DATA_DIR: dataDir, PORT: '0', SSRF_ALLOW_HOSTS: '127.0.0.1,127.0.0.2,127.0.0.3', EXAM_OFF: '1', ...env }), stdio: ['ignore', 'pipe', 'pipe'] });
   procs.add(child);
   let out = '';
   const url = await new Promise((res, rej) => {
