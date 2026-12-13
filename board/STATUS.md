@@ -1,5 +1,7 @@
 # Status
 
+⏸ Paused by Arthur on 2026-12-13. Devs 02 and 04 and QA 04 were told to stop at a safe point. Resume: SendMessage the same agents.
+
 | # | Slice | Track | Depends on | Status | Round | Notes |
 |---|---|---|---|---|---|---|
 | 00 | Scaffold | core | — | merged | 1 | QA r1 pass, tag slice-00 |
