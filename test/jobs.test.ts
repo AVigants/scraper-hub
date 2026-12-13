@@ -13,7 +13,7 @@ let n = 0;
 const url = (host = '127.0.0.1') => `http://${host}/p?n=${++n}`;
 // Hub with 127.0.0.1 allowed (these tests never fetch anything: raw claims and results by hand).
 const make = async (extra: Record<string, string> = {}): Promise<Ctx> => {
-  const ctx = await setup(dir(), { SSRF_ALLOW_HOSTS: '127.0.0.1', ...extra });
+  const ctx = await setup(dir(), { SSRF_ALLOW_HOSTS: '127.0.0.1', CLAIM_HOLD_MS: '200', ...extra });
   hubs.push(ctx.hub);
   return ctx;
 };

@@ -11,6 +11,8 @@ export type Ctx = {
   submit: (spec: object, k?: string) => Promise<Response>;
   get: (id: string, k?: string) => Promise<Response>;
   del: (id: string, k?: string) => Promise<Response>;
+  batch: (id: string, qs?: string, k?: string) => Promise<Response>;
+  delBatch: (id: string, k?: string) => Promise<Response>;
   claim: (free?: number, labels?: string[]) => Promise<{ lease_ms: number; jobs: { attempt_id: string; job: { id: string; spec: any } }[] }>;
   post: (path: string, body: unknown, opts?: { gzip?: boolean; key?: string }) => Promise<Response>;
   result: (attemptId: string, extra?: object) => Promise<any>;
@@ -33,6 +35,8 @@ export function bind(hub: Hub, dataDir: string, names = { client: 'ducky', worke
     submit: (spec, k = clientKey) => fetch(hub.url + '/v1/jobs', { method: 'POST', headers: { ...auth(k), 'content-type': 'application/json' }, body: JSON.stringify(spec) }),
     get: (id, k = clientKey) => fetch(`${hub.url}/v1/jobs/${id}`, { headers: auth(k) }),
     del: (id, k = clientKey) => fetch(`${hub.url}/v1/jobs/${id}`, { method: 'DELETE', headers: auth(k) }),
+    batch: (id, qs = '', k = clientKey) => fetch(`${hub.url}/v1/batches/${id}${qs}`, { headers: auth(k) }),
+    delBatch: (id, k = clientKey) => fetch(`${hub.url}/v1/batches/${id}`, { method: 'DELETE', headers: auth(k) }),
     post: (path, body, { gzip = false, key: k = workerKey } = {}) =>
       fetch(hub.url + path, {
         method: 'POST',

@@ -7,6 +7,7 @@ export const ClaimRequest = z.strictObject({
   free: z.int().min(0).max(64),
   labels: z.array(z.string().max(64)).max(32),
   version: z.string().max(64),
+  hold_ms: z.int().min(0).max(60_000).optional(), // how long the worker will wait for work; the hub holds min(this, CLAIM_HOLD_MS)
 });
 export type ClaimRequest = z.infer<typeof ClaimRequest>;
 

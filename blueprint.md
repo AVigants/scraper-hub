@@ -1,6 +1,6 @@
 # ScraperHub v1 — Blueprint
 
-Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00 and 01 (see `CLAUDE.md`). The alpha (`../scraperhub`,
+Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00, 01 and 03 (see `CLAUDE.md`). The alpha (`../scraperhub`,
 `../scraperhub-worker`, live on the Pi) stays untouched until its callers move.
 
 ## What it is
@@ -123,7 +123,7 @@ GET /v1/jobs/:id[?wait=60]
 {
   "id": "01J…", "batch_id": "01J…",
   "status": "done",                                  // queued | running | done | failed | cancelled
-  "lane": "bulk", "created_at": "…", "finished_at": "…",
+  "lane": "bulk", "created_at": "…", "finished_at": "…", "deadline_at": "…",
   "cached": false, "age_s": 0,
   "result": {
     "outcome": "ok", "http_status": 200, "final_url": "…", "scraped_at": "…",
@@ -162,12 +162,17 @@ All timestamps are ISO 8601 UTC (alpha bug: locale-formatted dates on the wire b
 
 - **Bulk** (default): first in, first out. A batch submit returns one `batch_id` and a ticket per job; rejected
   items come back with their index and reason, and the rest are accepted.
-- **Priority**: always handed out before bulk. Capped per client (waiting + running, default 5) and in total
-  (default 20). Over the cap → `429 priority_full`, never a silent move to bulk.
+- **Priority**: always handed out before bulk. Capped per client (waiting + running, default 5, `key client --priority-cap n`) and in total
+  (default 20, `PRIORITY_CAP_TOTAL`). Over the cap → `429 { error: "priority_full", retry_after }`, never a silent move to bulk; inside a batch the
+  item comes back in `rejected` with `error: "priority_full"`.
 - **Exam** jobs go before both, pinned to one worker.
 - **Fast results:** workers' claim requests are held open up to 25 s (long-poll), so a job starts the moment it
   is submitted if a slot is free. `POST /v1/jobs?wait=60` (single job) and `GET /v1/jobs/:id?wait=60` hold until
-  done or the timeout (≤ 90 s, under Cloudflare's 100 s in case the hub goes behind a tunnel later).
+  done or the timeout (clamped to 90 s, under Cloudflare's 100 s in case the hub goes behind a tunnel later): 200 with the
+  result when the job is final, otherwise 202 with its current status. `?wait` on a batch submit, or a non-numeric / negative value → 400.
+  A claim is held only while the worker is idle (`hold_ms` in its claim; the hub holds `min(hold_ms, CLAIM_HOLD_MS)`): a worker with a job
+  running polls every `POLL_MS`, because it must keep renewing leases and notice slots that free up. A worker that hangs up loses its held claim
+  (no job is handed to a dead connection); a stopping hub answers held claims with 503.
 - Priority skips the queue, never the pacing: a preview that gets the IP blocked helps nobody.
 - If BigQuery shows priority waits are too long, add one reserved priority slot per worker.
 
@@ -185,12 +190,13 @@ All timestamps are ISO 8601 UTC (alpha bug: locale-formatted dates on the wire b
 
 ## Dispatch — claim()
 
-The worker sends `{ free, exits: [{ name, pool, country, public_ip }], health }`. (Slice 01: `{ free, labels, version }`, labels as declared by the worker, answered at once; the response also carries `lease_ms` so the worker renews at a third of it, at most every 15 s.) The hub fills up to `free`
+The worker sends `{ free, exits: [{ name, pool, country, public_ip }], health }`. (Slices 01–03: `{ free, labels, version, hold_ms? }`, labels as declared by the worker; the response also carries `lease_ms` so the worker renews at a third of it, at most every 15 s.) The hub fills up to `free`
 slots, each with `{ attempt_id, job, exit }`: the hub picks the exit.
 
 1. Lanes in order: exam → priority → bulk.
 2. Inside a lane, iterate **sites, not jobs**: in-memory FIFO queues per (lane, site), ordered by their oldest
-   job. One eligibility check per site, so 50k queued jobs for one site in its pacing gap cost nothing (a job
+   job (built: one queue per (lane, site, required labels), so a site's jobs a worker can't take never hide the ones it can; a job's labels are
+   its engine plus `requires` until slice 06 derives the rest; claim takes the queue whose head id is oldest, one look per queue). One eligibility check per site, so 50k queued jobs for one site in its pacing gap cost nothing (a job
    scan would be O(queue) on every claim).
 3. A site is eligible for this worker when the job's labels ⊆ the worker's labels and one of the worker's exits
    in the job's pool is: not benched on the site, not in this job's `tried_by` (for `blocked` retries), past its
@@ -277,11 +283,11 @@ Client key (`Authorization: Bearer …`):
 
 | Route | |
 |---|---|
-| `POST /v1/jobs[?wait=s]` | one job or `{ jobs: […] }` ≤ 1000 → tickets (+ `batch_id`, `rejected`) |
+| `POST /v1/jobs[?wait=s]` | one job → `{ id, status }`; or `{ jobs: […] }` (1–1000, else 400) → 202 `{ batch_id, tickets: [{ index, id, status }], rejected: [{ index, error }] }`: valid items are accepted whatever the others do |
 | `GET /v1/jobs/:id[?wait=s]` | status + result |
 | `DELETE /v1/jobs/:id` | cancel if queued |
-| `GET /v1/batches/:id` | counts per status; `?results=1&status=done&after=<cursor>` pages through results |
-| `DELETE /v1/batches/:id` | cancel what is still queued |
+| `GET /v1/batches/:id` | `{ id, created_at, total, counts }`; `?results=1&status=done&after=<cursor>&limit=<1..500, default 100>` adds `jobs` (id, status, result, error, … without spec / attempts) in id order and `next` (the cursor for `after`, null at the end); a bad limit / status / cursor → 400 |
+| `DELETE /v1/batches/:id` | cancel what is still queued → `{ id, cancelled, counts }`; running jobs finish normally |
 | `GET` / `PUT /v1/hosts/:site` | host rules |
 | `GET /v1/fleet` | workers, labels, exits, queue depth (JSON, not a dashboard) |
 | `POST /mcp` | the same as MCP tools |
@@ -295,6 +301,7 @@ Worker key: `POST /v1/worker/enroll` (token instead of a key), `/v1/worker/claim
 
 ```
 clients   id, name, key_hash, priority_cap, created_at
+batches   id, client_id, created_at
 workers   id, name, key_hash, slots, version, labels, exam, last_seen, disabled
 exits     worker_id, name, pool, country, public_ip, checked_at
 jobs      id (the ticket), client_id, batch_id, client_ref, spec, identity, site, lane, requires, status,

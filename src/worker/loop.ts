@@ -8,6 +8,7 @@ export type Cfg = { hubUrl: string; key: string; name: string; slots: number; po
 
 const LABELS = ['http']; // declared, not yet exam-verified (slice 06)
 const HUB_TIMEOUT_MS = 20_000;
+const CLAIM_HOLD_MS = 25_000; // an idle worker asks the hub to hold its claim this long (the hub may hold less)
 const RESULT_TRIES = 10;
 const MAX_RENEW_MS = 15_000;
 
@@ -15,13 +16,13 @@ const MAX_RENEW_MS = 15_000;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
 
-async function post(cfg: Cfg, path: string, body: unknown, gzip = false) {
+async function post(cfg: Cfg, path: string, body: unknown, gzip = false, timeoutMs = HUB_TIMEOUT_MS) {
   const json = JSON.stringify(body);
   return fetch(cfg.hubUrl + path, {
     method: 'POST',
     headers: { authorization: `Bearer ${cfg.key}`, 'content-type': 'application/json', ...(gzip ? { 'content-encoding': 'gzip' } : {}) },
     body: gzip ? gzipSync(json) : json,
-    signal: AbortSignal.timeout(HUB_TIMEOUT_MS),
+    signal: AbortSignal.timeout(timeoutMs),
   });
 }
 
@@ -64,6 +65,7 @@ export async function runLoop(cfg: Cfg): Promise<never> {
   let failures = 0;
 
   for (;;) {
+    let t0 = Date.now();
     try {
       if (active.size && Date.now() - lastRenew >= Math.min(MAX_RENEW_MS, leaseMs / 3)) {
         lastRenew = Date.now();
@@ -72,7 +74,10 @@ export async function runLoop(cfg: Cfg): Promise<never> {
       const free = cfg.slots - active.size;
       let started = 0;
       if (free > 0) {
-        const res = await post(cfg, '/v1/worker/claim', { free, labels: LABELS, version: cfg.version });
+        // Hold only while idle: a worker with a job running must keep renewing its leases and notice free slots, so it polls.
+        const hold = active.size ? 0 : CLAIM_HOLD_MS;
+        t0 = Date.now();
+        const res = await post(cfg, '/v1/worker/claim', { free, labels: LABELS, version: cfg.version, hold_ms: hold }, false, hold + HUB_TIMEOUT_MS);
         if (!res.ok) throw new Error(`claim: HTTP ${res.status} ${await res.text()}`);
         const claim = ClaimResponse.parse(await res.json());
         leaseMs = claim.lease_ms;
@@ -84,7 +89,7 @@ export async function runLoop(cfg: Cfg): Promise<never> {
         }
       }
       failures = 0;
-      if (!started) await sleep(cfg.pollMs);
+      if (!started && Date.now() - t0 < 1000) await sleep(cfg.pollMs); // a claim the hub held is the wait already
     } catch (e) {
       log(`hub unreachable or unhappy: ${(e as Error).message}`);
       await sleep(Math.min(10_000, cfg.pollMs * 2 ** Math.min(failures++, 6)));

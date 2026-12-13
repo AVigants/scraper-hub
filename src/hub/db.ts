@@ -44,9 +44,17 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
         error_class TEXT,
         error TEXT,
         created_at TEXT NOT NULL,
-        finished_at TEXT
+        finished_at TEXT,
+        batch_id TEXT,
+        site TEXT,
+        labels TEXT
       );
       CREATE INDEX IF NOT EXISTS jobs_status_id ON jobs (status, id);
+      CREATE TABLE IF NOT EXISTS batches (
+        id TEXT PRIMARY KEY,
+        client_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS attempts (
         id TEXT PRIMARY KEY,
         job_id TEXT NOT NULL,
@@ -70,6 +78,14 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
         extras_path TEXT,
         meta TEXT NOT NULL
       );
+    `);
+    // Databases made before slice 03 lack these columns (CREATE TABLE IF NOT EXISTS leaves them alone).
+    const cols = (this.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).map((c) => c.name);
+    for (const c of ['batch_id', 'site', 'labels']) if (!cols.includes(c)) this.exec(`ALTER TABLE jobs ADD COLUMN ${c} TEXT`);
+    this.exec(`
+      CREATE INDEX IF NOT EXISTS jobs_batch ON jobs (batch_id, id);
+      CREATE INDEX IF NOT EXISTS jobs_lane_status ON jobs (lane, status);
+      CREATE INDEX IF NOT EXISTS jobs_deadline ON jobs (status, deadline_at);
     `);
   }
 

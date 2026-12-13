@@ -33,18 +33,20 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
   `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
-- Hub: `GET /v1/health` (open), `GET /v1/whoami`, client routes `POST /v1/jobs`, `GET` / `DELETE /v1/jobs/:id` (Bearer client key),
+- Hub: `GET /v1/health` (open), `GET /v1/whoami`, client routes `POST /v1/jobs[?wait=s]` (one job or `{ jobs: [...] }` ≤ 1000), `GET /v1/jobs/:id[?wait=s]`,
+  `DELETE /v1/jobs/:id`, `GET` / `DELETE /v1/batches/:id` (Bearer client key),
   worker routes `POST /v1/worker/claim|lease|result` (Bearer worker key; the wrong kind of key → 403), Swagger `/docs`, OpenAPI JSON `/docs-json`.
 
 ## Layout
 
 ```
-src/contract/   job.ts (JobSpec zod, outcomes), messages.ts (claim / lease / result), ssrf.ts (validateUrl, shared by hub and worker),
+src/contract/   job.ts (JobSpec zod, outcomes), messages.ts (claim / lease / result), site.ts (site(): registrable domain), ssrf.ts (validateUrl, shared by hub and worker),
                 ulid.ts, index.ts (CONTRACT_VERSION + re-exports)
 src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), db.ts (node:sqlite, WAL, schema in code),
                 clients.service.ts / workers.service.ts (sha256 key stores, keys.ts), auth.ts (global guard, @Public(), @WorkerOnly(),
                 @CurrentClient(), @CurrentWorker()), controllers.ts (jobs + worker routes), jobs.service.ts (submit / get / cancel),
-                dispatch.service.ts (claim, lease, idempotent result, lease sweeper), extras.ts (gz files under DATA_DIR/extras), key-cli.ts
+                queues.service.ts (in-memory queues per (lane, site, labels), rebuilt from SQLite at boot; finish wake-ups),
+                dispatch.service.ts (claim with long-poll, lease, idempotent result, sweeper: expired leases + deadlines), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
 src/worker/     main.ts (env, start), loop.ts (claim → run → post result with retries, lease renewal), http-engine.ts (fetch, classification)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
                 helpers/api.ts (hub + keys + request helpers), helpers/proxy.ts (502 fault proxy), fixtures/site.ts (local fixture site),
@@ -61,6 +63,10 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
 - Job ids are ULIDs (never a URL hash); every timestamp on the wire is `toISOString()`; the contract schemas are `.strict()`.
 - A result is applied once: unknown, lost, re-dispatched or repeated `attempt_id` → `{ applied: false }`, so retrying a POST is safe.
 - `SSRF_ALLOW_HOSTS` is for tests; hub and worker each read their own. The worker re-checks every redirect hop.
+- A claim with nothing eligible is held for `CLAIM_HOLD_MS` (25 s): tests that make empty claims set `CLAIM_HOLD_MS` small (200 ms).
+  Held claims are dropped when the worker hangs up (`res` close) and answered 503 when the hub stops; the take-or-register step is one tick, so no wake-up is lost.
+- Queues are in memory; every path that makes a job leave `queued` (claim, cancel, deadline) must call `Queues.remove` / `finished`, and every path that
+  makes one `queued` (submit, expired lease) `Queues.add` then `queued()`. A batch's ids are ULIDs: paging is by id.
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

@@ -1,22 +1,32 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { type ClaimRequest, type WorkerResult, ulid } from '../contract/index.js';
+import { Injectable, OnModuleDestroy, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
+import { type ClaimRequest, type JobSpec, type WorkerResult, site, ulid } from '../contract/index.js';
 import { config } from './config.js';
 import { Db } from './db.js';
 import { writeExtras } from './extras.js';
+import { labelsOf, Queues } from './queues.service.js';
 import { type WorkerRow, WorkersService } from './workers.service.js';
 
 const EXTRA_KEYS = ['html', 'headers', 'cookies', 'console'] as const;
 
-// Worker side of the hub: claim (dispatch v0), leases, results, and the sweeper that frees expired leases.
+type Claimed = { attempt_id: string; job: { id: string; spec: unknown } }[];
+type Waiter = { worker: WorkerRow; free: number; labels: Set<string>; fire: (jobs: Claimed) => void; fail: (e: Error) => void };
+
+// Worker side of the hub: claim (lanes → sites, long-poll), leases, results, and the sweeper that frees expired leases and overdue jobs.
 @Injectable()
 export class DispatchService implements OnModuleInit, OnModuleDestroy {
   private timer?: NodeJS.Timeout;
   private readonly leaseMs = config().leaseMs;
+  private readonly holdMs = config().claimHoldMs;
+  private readonly waiters = new Set<Waiter>(); // held claims
+  private closing = false;
 
   constructor(
     private readonly db: Db,
     private readonly workers: WorkersService,
-  ) {}
+    private readonly queues: Queues,
+  ) {
+    queues.onQueued(() => this.flush());
+  }
 
   // The sweep also runs at boot: a restart finds jobs whose lease already ran out and puts them back.
   onModuleInit() {
@@ -25,35 +35,65 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     this.timer.unref();
   }
 
+  // A stopping hub answers held claims with 503 at once: the server can't close while they hang, and the worker should see an error.
   onModuleDestroy() {
     clearInterval(this.timer);
+    this.closing = true;
+    for (const w of [...this.waiters]) w.fail(new ServiceUnavailableException('hub is shutting down'));
   }
 
   private leaseUntil() {
     return new Date(Date.now() + this.leaseMs).toISOString();
   }
 
-  // Dispatch v0: the oldest queued jobs whose engine the worker declares (slice 06: exam-verified labels).
-  claim(worker: WorkerRow, req: ClaimRequest) {
+  // Nothing eligible → the request is held (up to CLAIM_HOLD_MS, or the worker's own hold_ms) until a job is queued.
+  // Taking and registering the waiter happen in one tick, so a job queued in between cannot be missed.
+  claim(worker: WorkerRow, req: ClaimRequest, signal: AbortSignal): Promise<{ lease_ms: number; jobs: Claimed }> {
     this.workers.declare(worker.id, req.labels, req.version);
-    const engines = req.labels.filter((l) => l === 'http' || l === 'browser');
-    const jobs: { attempt_id: string; job: { id: string; spec: unknown } }[] = [];
-    if (req.free > 0 && engines.length) {
-      this.db.tx(() => {
-        const rows = this.db
-          .prepare(`SELECT id, spec FROM jobs WHERE status = 'queued' AND engine IN (${engines.map(() => '?').join(',')}) ORDER BY id LIMIT ?`)
-          .all(...engines, req.free) as { id: string; spec: string }[];
-        for (const row of rows) {
-          const attemptId = ulid();
-          const now = new Date().toISOString();
-          const n = (this.db.prepare('SELECT COUNT(*) AS c FROM attempts WHERE job_id = ?').get(row.id) as { c: number }).c + 1;
-          this.db.prepare('INSERT INTO attempts (id, job_id, n, worker_id, started_at) VALUES (?, ?, ?, ?, ?)').run(attemptId, row.id, n, worker.id, now);
-          this.db.prepare("UPDATE jobs SET status = 'running', attempt_id = ?, lease_until = ? WHERE id = ?").run(attemptId, this.leaseUntil(), row.id);
-          jobs.push({ attempt_id: attemptId, job: { id: row.id, spec: JSON.parse(row.spec) } });
-        }
-      });
+    const w = { worker, free: req.free, labels: new Set(req.labels) };
+    const reply = (jobs: Claimed) => ({ lease_ms: this.leaseMs, jobs });
+    const jobs = this.take(w);
+    const hold = Math.min(req.hold_ms ?? this.holdMs, this.holdMs);
+    if (jobs.length || req.free <= 0 || hold <= 0 || this.closing || signal.aborted) return Promise.resolve(reply(jobs));
+    return new Promise((resolve, reject) => {
+      const done = () => (clearTimeout(timer), this.waiters.delete(waiter));
+      const waiter: Waiter = { ...w, fire: (j) => (done(), resolve(reply(j))), fail: (e) => (done(), reject(e)) };
+      const timer = setTimeout(() => waiter.fire([]), hold);
+      signal.addEventListener('abort', () => waiter.fire([]), { once: true }); // the worker hung up: it must not take a job it will never see
+      this.waiters.add(waiter);
+    });
+  }
+
+  // Queue → running, one transaction: the attempt row, the lease, the job's spec for the worker.
+  private take(w: { worker: WorkerRow; free: number; labels: Set<string> }): Claimed {
+    const ids = w.free > 0 ? this.queues.take(w.labels, w.free) : [];
+    const jobs: Claimed = [];
+    if (!ids.length) return jobs;
+    this.db.tx(() => {
+      for (const id of ids) {
+        const row = this.db.prepare('SELECT spec FROM jobs WHERE id = ?').get(id) as { spec: string } | undefined;
+        if (!row) continue;
+        const attemptId = ulid();
+        const now = new Date().toISOString();
+        const n = (this.db.prepare('SELECT COUNT(*) AS c FROM attempts WHERE job_id = ?').get(id) as { c: number }).c + 1;
+        this.db.prepare('INSERT INTO attempts (id, job_id, n, worker_id, started_at) VALUES (?, ?, ?, ?, ?)').run(attemptId, id, n, w.worker.id, now);
+        this.db.prepare("UPDATE jobs SET status = 'running', attempt_id = ?, lease_until = ? WHERE id = ?").run(attemptId, this.leaseUntil(), id);
+        jobs.push({ attempt_id: attemptId, job: { id, spec: JSON.parse(row.spec) } });
+      }
+    });
+    return jobs;
+  }
+
+  // Something was queued: give it to the held claims, oldest request first.
+  private flush() {
+    for (const w of [...this.waiters]) {
+      try {
+        const jobs = this.take(w);
+        if (jobs.length) w.fire(jobs);
+      } catch (e) {
+        console.error('flush failed:', (e as Error).message);
+      }
     }
-    return { lease_ms: this.leaseMs, jobs };
   }
 
   lease(worker: WorkerRow, attemptIds: string[]) {
@@ -90,20 +130,36 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         .prepare("UPDATE jobs SET status = ?, finished_at = ?, lease_until = NULL, result_id = ?, error_class = ?, error = ? WHERE id = ?")
         .run(ok ? 'done' : 'failed', now, res.lastInsertRowid, ok ? null : msg.outcome, ok ? null : (msg.error ?? msg.outcome), attempt.job_id);
     });
+    this.queues.finished(attempt.job_id);
     return { applied: true };
   }
 
   // shortcut: a job whose worker keeps dying is re-queued forever; slice 05 caps worker errors and retries.
+  // Two jobs: an expired lease puts the job back in its queue; a queued job past its deadline fails with `deadline`.
   sweep() {
     try {
       const now = new Date().toISOString();
-      this.db.tx(() => {
-        const expired = this.db.prepare("SELECT id, attempt_id FROM jobs WHERE status = 'running' AND lease_until < ?").all(now) as { id: string; attempt_id: string }[];
+      const back = this.db.tx(() => {
+        const expired = this.db.prepare("SELECT id, attempt_id, lane, site, labels, spec FROM jobs WHERE status = 'running' AND lease_until < ?").all(now) as { id: string; attempt_id: string; lane: string; site: string | null; labels: string | null; spec: string }[];
         for (const j of expired) {
           this.db.prepare("UPDATE attempts SET outcome = 'lost', finished_at = ? WHERE id = ? AND outcome IS NULL").run(now, j.attempt_id);
           this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(j.id);
         }
+        return expired;
       });
+      for (const j of back) {
+        const spec = JSON.parse(j.spec) as JobSpec;
+        this.queues.add(j.id, j.lane, j.site ?? site(spec.url), j.labels ? j.labels.split(',') : labelsOf(spec));
+      }
+      if (back.length) this.queues.queued();
+
+      const overdue = this.db.tx(() => {
+        const ids = (this.db.prepare("SELECT id FROM jobs WHERE status = 'queued' AND deadline_at < ? LIMIT 1000").all(now) as { id: string }[]).map((r) => r.id);
+        const fail = this.db.prepare("UPDATE jobs SET status = 'failed', finished_at = ?, error_class = 'deadline', error = 'the deadline passed while the job was queued' WHERE id = ? AND status = 'queued'");
+        for (const id of ids) fail.run(now, id);
+        return ids;
+      });
+      for (const id of overdue) (this.queues.remove(id), this.queues.finished(id));
     } catch (e) {
       if (this.db.isOpen) console.error('sweep failed:', (e as Error).message); // a closing db at shutdown is fine
     }

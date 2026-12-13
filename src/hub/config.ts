@@ -6,5 +6,7 @@ export const config = () => ({
   bind: process.env.BIND || '127.0.0.1',
   dataDir: process.env.DATA_DIR || './data',
   leaseMs: Number(process.env.LEASE_MS || 60_000),
+  claimHoldMs: Number(process.env.CLAIM_HOLD_MS ?? 25_000),
+  priorityCapTotal: Number(process.env.PRIORITY_CAP_TOTAL || 20),
   ssrfAllowHosts: parseAllowHosts(), // tests only
 });
