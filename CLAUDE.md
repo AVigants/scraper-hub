@@ -76,3 +76,4 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
   slice specs 00–10 and passage criteria G1–G6. Hooks in agent frontmatter didn't fire in tests, so they live in
   settings and filter on `agent_type`. Next: Arthur starts the lead (`board/README.md` → Lead playbook).
 - Slice 00 merged (QA r1 pass): Nest 12 hub, SQLite clients, key CLI, health/whoami, Swagger, test harness. 21 tests incl. test/qa/00.
+- Slice 01 merged (QA r1 pass): job contract, hub job + worker routes, leases, http engine, worker loop. Lead fixed spec gap (worker stub test) and caught an AC-01.6 test race in gate. 90 tests on main. 407 → `network` carry-over noted in slice 05 spec.

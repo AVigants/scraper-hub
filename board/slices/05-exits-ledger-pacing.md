@@ -28,6 +28,10 @@ site only, every IP keeps a gap per site, and retries go where they can succeed.
   fails `no_capable_worker` at once; a job whose retry has no untried, unbenched exit left ends `failed` with its
   last outcome at once.
 
+- Carry-over from slice 01 QA (N1): node's `fetch` throws on a 407 response, so the http engine reports a target's
+  407 as `network` instead of `blocked`. Map it to `blocked` (blocked outcomes drive exit rotation here) and add a
+  fixture `/status/407` test.
+
 ## Out of scope
 Proxy exits (07), labels from the exam (06), BigQuery (08).
 

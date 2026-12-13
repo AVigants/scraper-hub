@@ -60,6 +60,8 @@ or the project's allow-list in `.claude/settings.json` is ignored and every npm/
    5. STATUS → `merged`; diary line in `CLAUDE.md`; `git worktree remove` the dev and QA worktrees;
       `git branch -d slice/NN-name`.
    6. Tell Arthur in at most 5 lines: what works now, how QA verified it, limits and risks.
+   QA's worktree sandbox may refuse writes to the main checkout: it then leaves `board/qa/NN-rK.md` and
+   `board/qa/tests/NN/` in its own worktree. Copy both to the main checkout before removing that worktree.
 7. Commit board files (reports, verdicts, STATUS) as they appear, so nothing lives only in the working tree.
 
 Ask Arthur before: touching any other machine; creating the BigQuery dataset or any `LIVE=1` run (slices 07, 08,
