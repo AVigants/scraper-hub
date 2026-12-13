@@ -1,9 +1,9 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sleep } from './helpers/api.js';
-import './browser-pool.cases.js';
-import { makeStack } from './helpers/stack.js';
-import { JS_MARKER, MARKER } from './fixtures/site.js';
+import { sleep } from '../helpers/api.js';
+import './pool.cases.js';
+import { makeStack } from '../helpers/stack.js';
+import { JS_MARKER, MARKER } from '../fixtures/site.js';
 
 const t = makeStack();
 after(t.cleanup);
@@ -197,7 +197,7 @@ test('AC-02.13 navigator.webdriver is false in pages; launch args: AutomationCon
   const c = await setup();
   const r = await job({ url: s.url + uniq('/static'), script: 'navigator.webdriver' });
   assert.equal(r.result.data, false);
-  const { browsersOf } = await import('./helpers/procs.js');
+  const { browsersOf } = await import('../helpers/procs.js');
   const mains = browsersOf(c.worker.pid);
   assert.ok(mains.length >= 1);
   for (const m of mains) {

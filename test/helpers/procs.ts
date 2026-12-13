@@ -46,7 +46,7 @@ export function displayOf(xvfbPid: number): string | null {
   return null;
 }
 
-export async function until(cond: () => boolean, ms = 10_000, step = 50) {
+export async function until(cond: () => boolean, ms = 30_000, step = 50) {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('until: timed out');

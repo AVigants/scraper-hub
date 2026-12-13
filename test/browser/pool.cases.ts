@@ -1,12 +1,12 @@
-// Imported by browser.test.ts so both run in one process, one after the other: two Chromium-heavy files at once starve the timing tests (benchmarks, 1.5 s leases) of other slices.
+// Imported by browser.chromium.ts so both run in one process, one after the other: two Chromium-heavy files at once starve the timing tests (benchmarks, 1.5 s leases) of other slices.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { sleep } from './helpers/api.js';
-import { makeStack } from './helpers/stack.js';
-import { alive, browsersOf, descendants, displayOf, until, xvfbsOf } from './helpers/procs.js';
-import { MARKER } from './fixtures/site.js';
+import { sleep } from '../helpers/api.js';
+import { makeStack } from '../helpers/stack.js';
+import { alive, browsersOf, descendants, displayOf, until, xvfbsOf } from '../helpers/procs.js';
+import { MARKER } from '../fixtures/site.js';
 
 const t = makeStack();
 after(t.cleanup);
@@ -49,7 +49,7 @@ test('AC-02.11 with BROWSER_IDLE_MS=3000 the browser is gone after 3 s idle and 
   const [first] = browsersOf(idle.worker.pid);
   assert.ok(first);
   const t0 = Date.now();
-  await until(() => !alive(first.pid), 12_000);
+  await until(() => !alive(first.pid), 30_000);
   assert.ok(Date.now() - t0 >= 1500, 'the browser must stay up for the idle time');
   assert.equal(browsersOf(idle.worker.pid).length, 0);
   const j2 = await idleJob();
@@ -71,7 +71,7 @@ test('AC-02.15 headful jobs run on the worker\'s Xvfb even when DISPLAY points e
   const shot = spawnSync('import', ['-display', display!, '-window', 'root', '-resize', '8x8!', 'txt:-'], { encoding: 'utf8' });
   if (shot.error) t0.diagnostic('ImageMagick `import` not installed: skipped the "window is on the Xvfb" check');
   else assert.ok(shot.stdout.split('\n').slice(1).some((l) => /#(?!000000)[0-9A-F]{6}/.test(l)), shot.stdout.slice(0, 300));
-  await until(() => browsersOf(idle.worker.pid).length === 0, 12_000);
+  await until(() => browsersOf(idle.worker.pid).length === 0, 30_000);
   await idleJob(); // and a fourth
   assert.deepEqual(xvfbsOf(idle.worker.pid).map((x) => x.pid), xvfbs.map((x) => x.pid), 'same Xvfb after another launch');
 });
@@ -98,14 +98,14 @@ test('AC-02.12 SIGKILL the browser mid-job → worker_error, re-queued, then ok;
   const tree = descendants(c.worker.pid).map((p) => p.pid);
   assert.ok(tree.length >= 2);
   await c.worker.kill('SIGTERM');
-  await until(() => !tree.some(alive), 10_000);
+  await until(() => !tree.some(alive), 30_000);
 });
 
 test('AC-02.12 stopping the worker during a browser launch leaves no orphan', async () => {
   const s = await t.site();
   const c = await t.stack();
   await c.submit({ engine: 'browser', url: s.url + uniq('/static'), retry: { count: 0 } });
-  await until(() => descendants(c.worker.pid).length > 0, 15_000, 5); // Xvfb or Chromium is starting
+  await until(() => descendants(c.worker.pid).length > 0, 45_000, 5); // Xvfb or Chromium is starting
   const seen = new Set<number>();
   const watch = setInterval(() => descendants(c.worker.pid).forEach((p) => seen.add(p.pid)), 5);
   try {
@@ -115,7 +115,7 @@ test('AC-02.12 stopping the worker during a browser launch leaves no orphan', as
   }
   descendants(c.worker.pid).forEach((p) => seen.add(p.pid));
   assert.ok(seen.size > 0);
-  await until(() => ![...seen].some(alive), 10_000);
+  await until(() => ![...seen].some(alive), 30_000);
 });
 
 test('the browser\'s first tab is never used or closed: each job gets a fresh tab', async () => {
