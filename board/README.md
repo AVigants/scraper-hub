@@ -5,6 +5,15 @@ their parts.
 
 ## 📌 Notices (everyone: read first)
 
+- **2026-12-13 (2): every heavy run goes through `scripts/run.sh`.** At 04:58 dev 02 ran a REPEAT=3 gate plus two
+  more test runs at once, to reproduce a hang "under load", while dev 04's suite ran 7 test files in parallel: 65 hub
+  and worker processes, about 8 GB, plus Chromium. Worktrees made before 6139656 ran their old `gate.sh`, with no lock.
+  - Read "Machine resources" below. The guard hook now refuses bare `node --test`, `npm test` and hand-started
+    hubs and workers, for every role.
+  - Slice 02 and 04: `git merge main` before your next gate (brings `scripts/run.sh`, the new `gate.sh` and
+    `--test-concurrency=3`). Until then use main's copy: `bash /home/av/Documents/code/scraperhub_v_1/scripts/run.sh <command>`.
+  - Chromium is spawned detached (chrome-launcher), so killing a test run's process group missed it. `run.sh` kills
+    the run's whole cgroup instead.
 - **2026-12-13: the gate runs one at a time and has a time limit.** At 04:36 four test suites ran at once (load 15
   on 8 threads); two were gates in the same dev worktree, each rebuilding `dist/` under the other.
   - `scripts/gate.sh` takes a machine-wide lock. "another gate is running, waiting for it" is normal.
@@ -35,7 +44,27 @@ Enforced by config, not just asked:
 - Board files live in the main checkout, `/home/av/Documents/code/scraperhub_v_1/board/`, whichever worktree an
   agent runs in.
 - `.claude/hooks/test.sh` checks both hooks.
-- `scripts/gate.sh` runs one at a time (lock) and kills a test run after 600 s.
+- `scripts/run.sh` runs heavy work one at a time (lock), capped at 5 CPUs and 8 GB, killed after 600 s, and kills
+  its whole cgroup after; `scripts/gate.sh` runs every test run through it. The guard refuses heavy commands that go
+  through neither, and devs can't edit either script (Machine resources).
+
+## Machine resources (every agent, lead included)
+
+One laptop: 8 threads, 15 GB. Arthur works on it, and 2 devs and 1 QA share it. Nobody gets to hog it.
+- Heavy work = a test run (the suite or one file), a hub or worker started by hand, anything that launches Chromium
+  (your own debug scripts too). It runs only through `bash scripts/run.sh <command>` or `scripts/gate.sh`:
+  - One heavy run at a time on the machine; the others wait for the lock. "waiting for it" is normal: start yours in
+    the background and do light work meanwhile. Never kill another agent's run.
+  - Capped at 5 CPUs and 8 GB of RAM, no swap; killed after 600 s (`RUN_TIMEOUT_S`). Afterwards everything it
+    started is killed, detached Chromium too. It prints its peak memory: watch yours.
+  - Killed by a cap = red, and the cause is in your code or tests: a hang, a leak, too many hubs, browsers or parallel
+    test files. Find it; don't raise a cap. Only the lead changes caps, with Arthur.
+- Never run two heavy things at once to "reproduce under load". A flake that only shows under load: `REPEAT=n`.
+- Hub + worker by hand (QA's black-box checks, debugging): start them and your checks in ONE script under one
+  `run.sh` (a second `run.sh` waits for the first), e.g. `bash scripts/run.sh bash -c 'node dist/src/hub/main.js & …; wait'`.
+  Stop it by killing that `run.sh` by PID: it takes everything with it.
+- `package.json` runs at most 3 test files at once: `node --test --test-concurrency=3 …`.
+- Light work runs freely: `npm run build`, git, reading, grep.
 
 ## Statuses
 
@@ -101,7 +130,7 @@ earlier behaviour it changes on purpose under "Changes earlier behaviour".
   `SSRF_ALLOW_HOSTS`.
 - Knobs come from env or the test's own fixtures, never from editing source.
 - A test file exits by itself after its last test: kill and await every process a test starts (hub, worker, browser,
-  fixture server) in `t.after()`, also when the test fails. The gate kills a run after 600 s and counts it red.
+  fixture server) in `t.after()`, also when the test fails. `run.sh` kills a run after 600 s or over 8 GB; the gate counts it red.
 
 ## Passage criteria (QA: all six for a PASS)
 
