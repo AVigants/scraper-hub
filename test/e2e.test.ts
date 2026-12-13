@@ -142,8 +142,12 @@ test('AC-01.6 SIGKILL the worker mid-job: the lease expires, the job is queued a
   hubs.push(c.hub);
   const w1 = await startWorker(c.hub.url, c.workerKey, { WORKER_NAME: 'w1', SSRF_ALLOW_HOSTS: '127.0.0.1' });
   workers.push(w1);
-  const { id } = await (await c.submit({ url: s.url + uniq(`/slow?ms=30000&key=k${n}`), engine: 'http', wait: { timeout_ms: 60000 } })).json();
+  const slowKey = `k${n + 1}`;
+  const { id } = await (await c.submit({ url: s.url + uniq(`/slow?ms=30000&key=${slowKey}`), engine: 'http', wait: { timeout_ms: 60000 } })).json();
   await c.waitFor(id, (j) => j.status === 'running');
+  // kill only once w1 is really inside the slow request: a kill before the first keyed hit would hand w2 the slow one
+  for (let i = 0; i < 100 && !s.requests.some((r) => r.includes(`key=${slowKey}`)); i++) await sleep(50);
+  assert.ok(s.requests.some((r) => r.includes(`key=${slowKey}`)), 'w1 never reached /slow');
   await w1.kill('SIGKILL');
   const t0 = Date.now();
   await c.waitFor(id, (j) => j.status === 'queued', 6000);
