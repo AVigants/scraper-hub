@@ -7,7 +7,7 @@ import { startHub, mkKey, api, spec, sleep, sha256, cleanup, MARKER } from './ha
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?Z$/;
 let hub, C, W1, W2;
 before(async () => {
-  hub = await startHub({ env: { LEASE_MS: '1500' } });
+  hub = await startHub({ env: { LEASE_MS: '1500', CLAIM_HOLD_MS: '300' } });
   C = api(hub.url, mkKey(hub, 'client', 'c'));
   W1 = api(hub.url, mkKey(hub, 'worker', 'w1'));
   W2 = api(hub.url, mkKey(hub, 'worker', 'w2'));
@@ -31,7 +31,7 @@ const submitAndClaim = async (W) => {
 test('claim: returns attempt + the job spec with defaults; job is running; empty claim answers at once', async () => {
   const t0 = Date.now();
   assert.deepEqual((await claim(W1)).jobs, [], 'nothing queued');
-  assert.ok(Date.now() - t0 < 1000, 'claim answers at once (no long-poll yet)');
+  assert.ok(Date.now() - t0 < 1000, 'empty claim returns at the (small) CLAIM_HOLD_MS, not 25 s');
   const { id, attempt, spec: s } = await submitAndClaim(W1);
   assert.equal(s.url, url(seq));
   assert.equal(s.engine, 'http');
