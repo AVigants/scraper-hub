@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { stack, spec, sleep } from './harness.mjs';
+import { stack, spec, sleep, api as apiOf, mkKey } from './harness.mjs';
 
 const count = (dir, sql) => {
   const db = new DatabaseSync(join(dir, 'hub.db'), { readOnly: true });
@@ -21,6 +21,8 @@ test('AC-04.9 old rows and extras files go; the cache cannot serve them; queued 
   assert.ok(extras(dir) >= 3, 'extras files exist: ' + extras(dir));
   const oldFiles = readdirSync(join(dir, 'extras')); // the running job below may add its own file later
   // a queued job nobody can take stays queued; a running job outlives the retention period
+  // AC-06.5: jobs no online worker can run fail at submit; a worker that holds `nope` and is busy (free 0) keeps this one queued
+  await apiOf(hub.url, mkKey(hub, 'worker', 'holder')).call('POST', '/v1/worker/claim', { free: 0, labels: ['http', 'nope'], version: 'qa', hold_ms: 0 });
   const queued = (await api.submit(spec(`${site.url}/count?k=q`, { requires: ['nope'] }))).json.id;
   const running = (await api.submit(spec(`${site.url}/slow?ms=5000&k=run`))).json.id;
   await api.until(running, ['running']);
