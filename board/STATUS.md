@@ -2,6 +2,13 @@
 
 ⏸ Paused by Arthur on 2026-12-13. Devs 02 and 04 and QA 04 were told to stop at a safe point. Resume: SendMessage the same agents.
 
+On resume, first: earlier QA regression tests are timing-fragile under load, and they turn the 02 and 04 gates red:
+- `test/qa/03/batches.test.mjs` "AC-03.3 batch cancel": a race; fails 1/8 even on main 6139656, 4/8 on the 04 branch.
+- `test/qa/01/protocol.test.mjs` 5 MB result: builds and uploads 5 MB inside a 1500 ms lease with no renewal; took 961 ms when it passed.
+- slice 03 dev tests AC-03.8 p95 benchmark and the long-poll trickle (seen by dev 02).
+Fix these (lead's call: a fresh dev on a test-only branch) before judging 02 or 04 on G2.
+QA 04 r1: everything passes except G2 (the flake above) and D1 (RETENTION_HOURS missing from .env.example).
+
 | # | Slice | Track | Depends on | Status | Round | Notes |
 |---|---|---|---|---|---|---|
 | 00 | Scaffold | core | — | merged | 1 | QA r1 pass, tag slice-00 |
