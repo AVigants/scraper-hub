@@ -44,7 +44,7 @@ test('AC-03.8 5000 bulk jobs for site A that no worker can take do not delay 10 
   }
 });
 
-test('AC-03.8 claim stays fast with many jobs queued (p95 < 50 ms)', { timeout: 300000 }, async () => {
+test('AC-03.8 claim stays fast with many jobs queued (p95 < 50 ms)', { timeout: 27000 }, async () => {
   const TOTAL = 50000;
   const SITES = 100;
   const hs = hosts('127.0.1', SITES);
@@ -73,7 +73,7 @@ test('AC-03.8 claim stays fast with many jobs queued (p95 < 50 ms)', { timeout: 
   }
 });
 
-test('AC-03.11 restart with 10,000 queued jobs across lanes and sites: queues rebuilt in the same order in < 5 s', { timeout: 300000 }, async () => {
+test('AC-03.11 restart with 10,000 queued jobs across lanes and sites: queues rebuilt in the same order in < 5 s', { timeout: 27000 }, async () => {
   const SITES = 30;
   const hs = hosts('127.0.2', SITES);
   const allow = hs.join(',');
