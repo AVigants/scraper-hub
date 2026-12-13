@@ -36,27 +36,30 @@ site only, every IP keeps a gap per site, and retries go where they can succeed.
 Proxy exits (07), labels from the exam (06), BigQuery (08).
 
 ## Acceptance criteria
-- **AC-05.1** `GET /v1/fleet` shows each worker's exits and public IPs; two workers with the same `public_ip` share
+Every wait has a deadline (board/README.md "Time limits"): a test waits at most the time named here and fails at once
+when a worker or hub it depends on has exited.
+- **AC-05.1** Within 2 s of a worker's first claim, `GET /v1/fleet` shows its exits and public IPs; two workers with the same `public_ip` share
   one ledger and pacing identity.
 - **AC-05.2** One worker, `SLOTS=4`, 6 jobs on site A with `gap_ms: [1000, 1000]` → starts ≥ 1000 ms apart (± 50 ms),
-  never 2 in flight; jobs on site B run alongside.
-- **AC-05.3** Two IPs → site A starts alternate between them, each IP keeping its own gap (about double throughput).
-- **AC-05.4** Two workers sharing one IP → no two starts on site A from that IP within the gap.
+  never 2 in flight; jobs on site B run alongside. All 6 done within 8 s.
+- **AC-05.3** Two IPs → site A starts alternate between them, each IP keeping its own gap (about double throughput): 6 jobs with `gap_ms: [1000, 1000]` done within 5 s.
+- **AC-05.4** Two workers sharing one IP → no two starts on site A from that IP within the gap; 4 jobs done within 6 s.
 - **AC-05.5** `PUT /v1/hosts/a.test { gap_floor_ms: 3000 }` → starts ≥ 3000 ms apart even with
   `gap_ms: [1000, 2000]`; `max_parallel: 2` → up to 2 in flight per IP; `DELETE` restores the defaults.
-- **AC-05.6** 3 `blocked` in a row on (IP1, A) → IP1 benched on A (visible in fleet); A's jobs go to IP2 only; IP1
+- **AC-05.6** 3 `blocked` in a row on (IP1, A) → IP1 benched on A (visible in fleet within 1 s of the 3rd result); A's jobs go to IP2 only; IP1
   still serves site B; an `ok` between blocks resets the streak.
-- **AC-05.7** `blocked` on IP1 → the retry runs on IP2; `timeout` → retry on any exit; count exhausted → `failed`
+- **AC-05.7** `blocked` on IP1 → the retry runs on IP2, starting within 2 s; `timeout` → retry on any exit; count exhausted → `failed`
   with the last outcome and every attempt listed; `retry.on` without `blocked` → no retry on a block; `http_4xx`,
   `script_error`, `refused` → no retry.
-- **AC-05.8** One IP: a `blocked` job ends `failed` / `blocked` after one attempt (no other IP to retry on), not at
-  its deadline; once that IP is benched on A, a new A job fails `no_capable_worker` at once.
+- **AC-05.8** One IP: a `blocked` job ends `failed` / `blocked` after one attempt (no other IP to retry on) within 3 s, not at
+  its deadline; once that IP is benched on A, a new A job fails `no_capable_worker` in the submit response.
 - **AC-05.9** A priority job for a site in its gap starts when the gap ends (± 100 ms), before bulk jobs for that site.
 - **AC-05.10** With only pacing-gated jobs queued, a worker sends at most 2 claims per gap opening. *Check:* count
   its claim requests over 10 s with a counting proxy between worker and hub (like the slice 01 fault proxy).
-- **AC-05.11** Ledger and host rules survive a hub restart; benches expire on time.
+- **AC-05.11** Ledger and host rules survive a hub restart (hub listening again within 5 s); a bench expires within 1 s
+  of its end time (test with a short bench).
 - **AC-05.12** The worker re-checks its public IP every `EXIT_CHECK_MS`: with a small value and `EXIT_IP_URL` on a
-  local echo whose answer the test changes, fleet shows the new IP.
+  local echo whose answer the test changes, fleet shows the new IP within 2 × `EXIT_CHECK_MS` + 1 s.
 
 ## Changes earlier behaviour
 - Pacing: one site's starts per IP are spaced by `gap_ms` (default 1–3 s) and capped at `max_parallel` 1. Tests that

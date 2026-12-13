@@ -66,6 +66,13 @@ Proxy exits and contexts per UA (07), retry routing (05), labels from the exam (
 - **AC-02.15** Headful jobs run on the worker's Xvfb display even when `DISPLAY` points at the desktop; one Xvfb
   process per worker, not one per launch.
 
+- **AC-02.16** (added by Arthur, 2026-12-13) Every browser launch has a deadline: `LAUNCH_TIMEOUT_MS`, default 30 s,
+  lower in tests. A launch that misses it ends `worker_error`. A Chromium that exits or fails to spawn during the
+  launch fails it at once: listen for the process's `exit` and `error` events, don't wait out chrome-launcher's ~25 s
+  DevTools polling. With `CHROME_PATH=/bin/false` a job's 4 attempts end `failed` / `worker_error` within 10 s in
+  total; a hung launch (a fake binary that sleeps) ends `worker_error` within `LAUNCH_TIMEOUT_MS` + 2 s. A test that
+  waits on a job stops as soon as the worker it depends on exits (fails, naming the exit), not when its own timeout fires.
+
 ## Traps
 - The slot pool collapsed on a trickle (AC-02.10); keep-alives must really expire (AC-02.11).
 - A tab with a timed-out navigation never settles its CDP calls → bounded release; the first tab is never used

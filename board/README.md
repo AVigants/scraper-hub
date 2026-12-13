@@ -103,7 +103,7 @@ in auto mode, then "run the board". The first launch in this folder shows the tr
 or the project's allow-list in `.claude/settings.json` is ignored and every npm/git call prompts. For long unattended runs start it as
 `systemd-inhibit --what=idle:sleep:handle-lid-switch claude` so the laptop doesn't sleep.
 
-1. Read `STATUS.md`. Start the next slice(s) whose dependencies are merged. At most 2 devs and 1 QA at once
+1. Read `STATUS.md`. Start the next slice(s) whose dependencies are merged. Before starting one, make sure every AC in its spec that waits on something names its deadline ("Time limits"; Arthur, 2026-12-13). At most 2 devs and 1 QA at once
    (8 cores, 15 GB, each runs Chromium).
 2. Dev round 1, in the background:
    `Slice NN round 1. Spec: board/slices/NN-name.md. Branch: slice/NN-name. Report: board/reports/NN-r1.md.`
