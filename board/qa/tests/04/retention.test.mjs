@@ -24,8 +24,9 @@ test('AC-04.9 old rows and extras files go; the cache cannot serve them; queued 
   const running = (await api.submit(spec(`${site.url}/slow?ms=5000&k=run`))).json.id;
   await api.until(running, ['running']);
   const end = Date.now() + 15000;
-  while (Date.now() < end && (await api.get(old[0])).status !== 404) await sleep(250);
-  assert.equal((await api.get(old[0])).status, 404, 'old ticket deleted');
+  // each row ages out on its own: wait for all of them, not just the first (one sweep can fall between them)
+  const gone = async () => (await Promise.all([...old, failed].map((id) => api.get(id)))).every((r) => r.status === 404);
+  while (Date.now() < end && !(await gone())) await sleep(250);
   for (const id of [...old, failed]) assert.equal((await api.get(id)).status, 404, id);
   assert.equal(count(dir, "SELECT COUNT(*) c FROM jobs WHERE id IN ('" + [...old, failed].join("','") + "')"), 0);
   assert.equal(extras(dir), 0, 'extras files deleted');

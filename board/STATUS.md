@@ -6,10 +6,10 @@
 |---|---|---|---|---|---|---|
 | 00 | Scaffold | core | — | merged | 1 | QA r1 pass, tag slice-00 |
 | 01 | Tracer bullet (http engine) | core | 00 | merged | 1 | QA r1 pass, tag slice-01 |
-| 02 | Browser engine | worker | 01 | dev r1 | 1 | fix in (Chromium tree kill, cleanup); gate after merging main |
+| 02 | Browser engine | worker | 01 | qa r1 | 1 | gate green bfd1dcd |
 | 03 | Batches, lanes, long-poll | hub | 01 | merged | 1 | QA r1 pass, tag slice-03 |
 | 03b | Test stability (test-only) | tests | 03 | merged | 1 | QA r1 pass, tag slice-03b |
-| 04 | Cache + dedup | hub | 03 | qa r2 | 2 | gate green f109085 |
+| 04 | Cache + dedup | hub | 03 | merged | 2 | QA r2 pass, tag slice-04; lead fixed AC-04.9 QA test race |
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | todo | | |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | todo | | |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
