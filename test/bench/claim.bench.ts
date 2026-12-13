@@ -21,7 +21,7 @@ async function submitMany(c: Ctx, items: object[]) {
   }
 }
 
-test('AC-03.8 benchmark: with 50,000 queued jobs a claim answers in < 50 ms at p95', { timeout: 300_000 }, async () => {
+test('AC-03.8 benchmark: with 50,000 queued jobs a claim answers in < 50 ms at p95', { timeout: 21_000 }, async () => {
   const sites = Array.from({ length: 50 }, (_, i) => `127.0.0.${i + 1}`);
   dirs.push(tempDir());
   const c = await setup(dirs[0], { SSRF_ALLOW_HOSTS: sites.join(','), CLAIM_HOLD_MS: '200' });
