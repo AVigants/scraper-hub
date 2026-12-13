@@ -28,9 +28,11 @@ test('AC-00.2/3 documented defaults come from env only', () => {
     delete process.env.PORT;
     delete process.env.BIND;
     delete process.env.DATA_DIR;
-    assert.deepEqual(config(), { port: 3060, bind: '127.0.0.1', dataDir: './data' });
-    Object.assign(process.env, { PORT: '4001', BIND: '0.0.0.0', DATA_DIR: '/x' });
-    assert.deepEqual(config(), { port: 4001, bind: '0.0.0.0', dataDir: '/x' });
+    delete process.env.LEASE_MS;
+    delete process.env.SSRF_ALLOW_HOSTS;
+    assert.deepEqual(config(), { port: 3060, bind: '127.0.0.1', dataDir: './data', leaseMs: 60000, ssrfAllowHosts: [] });
+    Object.assign(process.env, { PORT: '4001', BIND: '0.0.0.0', DATA_DIR: '/x', LEASE_MS: '2000', SSRF_ALLOW_HOSTS: ' Localhost,127.0.0.1 ' });
+    assert.deepEqual(config(), { port: 4001, bind: '0.0.0.0', dataDir: '/x', leaseMs: 2000, ssrfAllowHosts: ['localhost', '127.0.0.1'] });
   } finally {
     process.env = saved;
   }

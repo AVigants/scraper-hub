@@ -1,6 +1,6 @@
 # ScraperHub v1 — Blueprint
 
-Status 2026-12-13: design agreed in discussion with Arthur. Nothing built. The alpha (`../scraperhub`,
+Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00 and 01 (see `CLAUDE.md`). The alpha (`../scraperhub`,
 `../scraperhub-worker`, live on the Pi) stays untouched until its callers move.
 
 ## What it is
@@ -185,7 +185,7 @@ All timestamps are ISO 8601 UTC (alpha bug: locale-formatted dates on the wire b
 
 ## Dispatch — claim()
 
-The worker sends `{ free, exits: [{ name, pool, country, public_ip }], health }`. The hub fills up to `free`
+The worker sends `{ free, exits: [{ name, pool, country, public_ip }], health }`. (Slice 01: `{ free, labels, version }`, labels as declared by the worker, answered at once; the response also carries `lease_ms` so the worker renews at a third of it, at most every 15 s.) The hub fills up to `free`
 slots, each with `{ attempt_id, job, exit }`: the hub picks the exit.
 
 1. Lanes in order: exam → priority → bulk.
@@ -286,8 +286,9 @@ Client key (`Authorization: Bearer …`):
 | `POST /mcp` | the same as MCP tools |
 | `GET /docs` | Swagger |
 
-Worker key: `POST /v1/worker/enroll` (token instead of a key), `/v1/worker/claim`, `/v1/worker/lease`,
-`/v1/worker/result`. Open: `GET /v1/health`.
+Worker key: `POST /v1/worker/enroll` (token instead of a key), `/v1/worker/claim`, `/v1/worker/lease` (→ `{ renewed }`),
+`/v1/worker/result` (→ `{ applied }`). Open: `GET /v1/health`. A client key on a worker route, or a worker key on a client route, is a 403
+(client keys start `shk_`, worker keys `shw_`). Invalid jobs: 400 with `message: ["<field>: <reason>", …]`.
 
 ## Data model (SQLite via node:sqlite, WAL)
 
@@ -324,7 +325,7 @@ queues, pacing state, in-flight counts, held claims; running jobs whose lease ex
 src/contract/   zod: job, result, worker messages; identity(); site()
 src/hub/        main.ts, app.ts, db.ts, jobs/, dispatch/ (claim, lanes, pacing, ledger),
                 workers/ (enroll, exam, fixtures), cache/, hosts/, bq/, mcp/
-src/worker/     main.ts, loop.ts, browsers.ts, run-job.ts, http-engine.ts, exits.ts, ssrf.ts
+src/worker/     main.ts, loop.ts, browsers.ts, run-job.ts, http-engine.ts, exits.ts   (the SSRF guard lives in src/contract/ssrf.ts, shared)
 test/           unit, e2e (hub + real worker vs a local fixture site), chaos, soak
 docker/         worker image + run.sh (ported from the alpha)
 ```

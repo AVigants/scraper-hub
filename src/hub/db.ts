@@ -21,7 +21,69 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
         priority_cap INTEGER NOT NULL DEFAULT 5,
         created_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS workers (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        key_hash TEXT NOT NULL UNIQUE,
+        labels TEXT NOT NULL DEFAULT '[]',
+        version TEXT,
+        last_seen TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS jobs (
+        id TEXT PRIMARY KEY,
+        client_id INTEGER NOT NULL,
+        spec TEXT NOT NULL,
+        engine TEXT NOT NULL,
+        lane TEXT NOT NULL,
+        status TEXT NOT NULL,
+        deadline_at TEXT NOT NULL,
+        attempt_id TEXT,
+        lease_until TEXT,
+        result_id INTEGER,
+        error_class TEXT,
+        error TEXT,
+        created_at TEXT NOT NULL,
+        finished_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS jobs_status_id ON jobs (status, id);
+      CREATE TABLE IF NOT EXISTS attempts (
+        id TEXT PRIMARY KEY,
+        job_id TEXT NOT NULL,
+        n INTEGER NOT NULL,
+        worker_id INTEGER NOT NULL,
+        started_at TEXT NOT NULL,
+        finished_at TEXT,
+        outcome TEXT,
+        http_status INTEGER,
+        error TEXT
+      );
+      CREATE INDEX IF NOT EXISTS attempts_job ON attempts (job_id, n);
+      CREATE TABLE IF NOT EXISTS results (
+        id INTEGER PRIMARY KEY,
+        attempt_id TEXT NOT NULL UNIQUE,
+        outcome TEXT NOT NULL,
+        http_status INTEGER,
+        final_url TEXT,
+        scraped_at TEXT NOT NULL,
+        data TEXT,
+        extras_path TEXT,
+        meta TEXT NOT NULL
+      );
     `);
+  }
+
+  // Run fn in one transaction (all sync: nothing else touches the db in between).
+  tx<T>(fn: () => T): T {
+    this.exec('BEGIN');
+    try {
+      const out = fn();
+      this.exec('COMMIT');
+      return out;
+    } catch (e) {
+      this.exec('ROLLBACK');
+      throw e;
+    }
   }
 
   onModuleDestroy() {

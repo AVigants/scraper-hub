@@ -1,10 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
 import { Db } from './db.js';
+import { hashKey, newKey } from './keys.js';
 
 export type ClientRow = { id: number; name: string; priority_cap: number; created_at: string };
-
-const hash = (key: string) => createHash('sha256').update(key).digest('hex');
 
 @Injectable()
 export class ClientsService {
@@ -12,10 +10,10 @@ export class ClientsService {
 
   // the key is returned once; only its sha256 is stored
   create(name: string, priorityCap = 5): string {
-    const key = 'shk_' + randomBytes(24).toString('base64url');
+    const key = newKey('shk');
     this.db
       .prepare('INSERT INTO clients (name, key_hash, priority_cap, created_at) VALUES (?, ?, ?, ?)')
-      .run(name, hash(key), priorityCap, new Date().toISOString());
+      .run(name, hashKey(key), priorityCap, new Date().toISOString());
     return key;
   }
 
@@ -30,6 +28,6 @@ export class ClientsService {
   byKey(key: string) {
     return this.db
       .prepare('SELECT id, name, priority_cap, created_at FROM clients WHERE key_hash = ?')
-      .get(hash(key)) as ClientRow | undefined;
+      .get(hashKey(key)) as ClientRow | undefined;
   }
 }

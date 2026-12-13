@@ -31,18 +31,23 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
 - `bash .claude/hooks/test.sh`: checks the guard and stop hooks.
 - `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
-  `npm run worker` (stub until slice 01).
-- `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- list` · `key -- revoke <name>`.
-- Hub: `GET /v1/health` (open), `GET /v1/whoami` (Bearer client key), Swagger `/docs`, OpenAPI JSON `/docs-json`.
+  `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`).
+- `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
+- Hub: `GET /v1/health` (open), `GET /v1/whoami`, client routes `POST /v1/jobs`, `GET` / `DELETE /v1/jobs/:id` (Bearer client key),
+  worker routes `POST /v1/worker/claim|lease|result` (Bearer worker key; the wrong kind of key → 403), Swagger `/docs`, OpenAPI JSON `/docs-json`.
 
 ## Layout
 
 ```
-src/contract/   zod job/result/worker schemas (so far: CONTRACT_VERSION)
+src/contract/   job.ts (JobSpec zod, outcomes), messages.ts (claim / lease / result), ssrf.ts (validateUrl, shared by hub and worker),
+                ulid.ts, index.ts (CONTRACT_VERSION + re-exports)
 src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), db.ts (node:sqlite, WAL, schema in code),
-                clients.service.ts (sha256 key store), auth.ts (global guard, @Public(), @CurrentClient()), key-cli.ts
-src/worker/     main.ts (stub: exits "not built yet")
-test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub on port 0 + temp DATA_DIR),
+                clients.service.ts / workers.service.ts (sha256 key stores, keys.ts), auth.ts (global guard, @Public(), @WorkerOnly(),
+                @CurrentClient(), @CurrentWorker()), controllers.ts (jobs + worker routes), jobs.service.ts (submit / get / cancel),
+                dispatch.service.ts (claim, lease, idempotent result, lease sweeper), extras.ts (gz files under DATA_DIR/extras), key-cli.ts
+src/worker/     main.ts (env, start), loop.ts (claim → run → post result with retries, lease renewal), http-engine.ts (fetch, classification)
+test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
+                helpers/api.ts (hub + keys + request helpers), helpers/proxy.ts (502 fault proxy), fixtures/site.ts (local fixture site),
                 qa/ (QA's regression .test.mjs, run by npm test)
 ```
 
@@ -53,6 +58,10 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
 - Tests spawn the compiled hub (`dist/src/hub/main.js`) with `PORT=0` and a temp `DATA_DIR`, read the port from the
   "listening on" log line, stop it by PID. Never port 3060.
 - `npm run key` / `hub` / `worker` run `tsc` first, so `dist/` is current.
+- Job ids are ULIDs (never a URL hash); every timestamp on the wire is `toISOString()`; the contract schemas are `.strict()`.
+- A result is applied once: unknown, lost, re-dispatched or repeated `attempt_id` → `{ applied: false }`, so retrying a POST is safe.
+- `SSRF_ALLOW_HOSTS` is for tests; hub and worker each read their own. The worker re-checks every redirect hop.
+- Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary
 

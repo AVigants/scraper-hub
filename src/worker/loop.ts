@@ -1,0 +1,93 @@
+//========== IMPORTS ==========
+import { gzipSync } from 'node:zlib';
+import { ClaimResponse, JobSpec, type WorkerResult } from '../contract/index.js';
+import { type EngineResult, runHttp } from './http-engine.js';
+
+//========== VARIABLES ==========
+export type Cfg = { hubUrl: string; key: string; name: string; slots: number; pollMs: number; allowHosts: string[]; version: string };
+
+const LABELS = ['http']; // declared, not yet exam-verified (slice 06)
+const HUB_TIMEOUT_MS = 20_000;
+const RESULT_TRIES = 10;
+const MAX_RENEW_MS = 15_000;
+
+//========== HELPER FUNCTIONS ==========
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const log = (...a: unknown[]) => console.log(new Date().toISOString(), ...a);
+
+async function post(cfg: Cfg, path: string, body: unknown, gzip = false) {
+  const json = JSON.stringify(body);
+  return fetch(cfg.hubUrl + path, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${cfg.key}`, 'content-type': 'application/json', ...(gzip ? { 'content-encoding': 'gzip' } : {}) },
+    body: gzip ? gzipSync(json) : json,
+    signal: AbortSignal.timeout(HUB_TIMEOUT_MS),
+  });
+}
+
+// Same attempt_id on every try: the hub applies it once, so retrying after a 502 (Cloudflare in front of a big POST) is safe.
+async function postResult(cfg: Cfg, result: WorkerResult) {
+  for (let i = 0; i < RESULT_TRIES; i++) {
+    try {
+      const res = await post(cfg, '/v1/worker/result', result, true);
+      if (res.status < 500) {
+        if (res.status >= 400) log(`result ${result.attempt_id} rejected: HTTP ${res.status} ${await res.text()}`);
+        return;
+      }
+      log(`result ${result.attempt_id}: HTTP ${res.status}, retrying`);
+    } catch (e) {
+      log(`result ${result.attempt_id}: ${(e as Error).message}, retrying`);
+    }
+    await sleep(Math.min(5000, 250 * 2 ** i));
+  }
+  log(`result ${result.attempt_id}: gave up; the lease will expire and the hub re-queues the job`);
+}
+
+async function runJob(cfg: Cfg, attemptId: string, rawSpec: unknown): Promise<void> {
+  let out: EngineResult;
+  try {
+    const spec = JobSpec.parse(rawSpec);
+    if (spec.engine !== 'http') throw new Error(`engine "${spec.engine}" is not built yet`);
+    out = await runHttp(spec, cfg.allowHosts);
+  } catch (e) {
+    out = { outcome: 'worker_error', http_status: null, final_url: null, scraped_at: new Date().toISOString(), error: (e as Error).message, data: null, warnings: [], timings: { queue_ms: 0, nav_ms: 0, challenge_ms: 0, script_ms: 0, total_ms: 0 } };
+  }
+  await postResult(cfg, { attempt_id: attemptId, ...out });
+}
+
+//========== MAIN ==========
+// claim → run → post the result, with leases renewed while jobs run. Never returns.
+export async function runLoop(cfg: Cfg): Promise<never> {
+  const active = new Set<string>();
+  let leaseMs = 60_000;
+  let lastRenew = Date.now();
+  let failures = 0;
+
+  for (;;) {
+    try {
+      if (active.size && Date.now() - lastRenew >= Math.min(MAX_RENEW_MS, leaseMs / 3)) {
+        lastRenew = Date.now();
+        await post(cfg, '/v1/worker/lease', { attempt_ids: [...active] });
+      }
+      const free = cfg.slots - active.size;
+      let started = 0;
+      if (free > 0) {
+        const res = await post(cfg, '/v1/worker/claim', { free, labels: LABELS, version: cfg.version });
+        if (!res.ok) throw new Error(`claim: HTTP ${res.status} ${await res.text()}`);
+        const claim = ClaimResponse.parse(await res.json());
+        leaseMs = claim.lease_ms;
+        for (const { attempt_id, job } of claim.jobs) {
+          active.add(attempt_id);
+          started++;
+          log(`start ${job.id} (attempt ${attempt_id})`);
+          void runJob(cfg, attempt_id, job.spec).finally(() => active.delete(attempt_id));
+        }
+      }
+      failures = 0;
+      if (!started) await sleep(cfg.pollMs);
+    } catch (e) {
+      log(`hub unreachable or unhappy: ${(e as Error).message}`);
+      await sleep(Math.min(10_000, cfg.pollMs * 2 ** Math.min(failures++, 6)));
+    }
+  }
+}

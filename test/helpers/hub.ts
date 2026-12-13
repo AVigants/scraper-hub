@@ -6,6 +6,7 @@ import { join } from 'node:path';
 const ROOT = join(import.meta.dirname, '../../..');
 const HUB_MAIN = join(ROOT, 'dist/src/hub/main.js');
 const KEY_CLI = join(ROOT, 'dist/src/hub/key-cli.js');
+const WORKER_MAIN = join(ROOT, 'dist/src/worker/main.js');
 
 export type Hub = { url: string; pid: number; dataDir: string; stop: () => Promise<void> };
 
@@ -53,5 +54,36 @@ export async function startHub(dataDir: string, extra: Record<string, string> = 
 
 export function key(dataDir: string, ...args: string[]) {
   const r = spawnSync('node', [KEY_CLI, ...args], { env: childEnv(dataDir), encoding: 'utf8' });
-  return { status: r.status, stdout: r.stdout, stderr: r.stderr, key: r.stdout.match(/shk_\S+/)?.[0] };
+  return { status: r.status, stdout: r.stdout, stderr: r.stderr, key: r.stdout.match(/sh[kw]_\S+/)?.[0] };
+}
+
+export type Worker = { pid: number; kill: (signal?: NodeJS.Signals) => Promise<void> };
+
+// A real worker process. Parent WORKER_* env never leaks in; POLL_MS is short so tests are quick.
+export async function startWorker(hubUrl: string, workerKey: string, extra: Record<string, string> = {}): Promise<Worker> {
+  const env: Record<string, string | undefined> = { ...process.env, HUB_URL: hubUrl, WORKER_KEY: workerKey, WORKER_NAME: 'w', SLOTS: '1', POLL_MS: '100', ...extra };
+  delete env.SSRF_ALLOW_HOSTS;
+  if (extra.SSRF_ALLOW_HOSTS) env.SSRF_ALLOW_HOSTS = extra.SSRF_ALLOW_HOSTS;
+  const child = spawn('node', [WORKER_MAIN], { env, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('worker did not start:\n' + out)), 10_000);
+    const onData = (d: Buffer) => {
+      out += d;
+      if (out.includes('ready')) (clearTimeout(timer), resolve());
+    };
+    child.stdout!.on('data', onData);
+    child.stderr!.on('data', onData);
+    child.on('exit', () => reject(new Error('worker exited early:\n' + out)));
+  });
+  child.removeAllListeners('exit');
+  return {
+    pid: child.pid!,
+    kill: (signal = 'SIGTERM') =>
+      new Promise((resolve) => {
+        if (child.exitCode !== null || child.signalCode !== null) return resolve();
+        child.once('exit', () => resolve());
+        process.kill(child.pid!, signal);
+      }),
+  };
 }
