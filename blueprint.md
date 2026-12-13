@@ -320,12 +320,12 @@ Built (slice 06):
   cookie, locale echoed back) with `headless: false` → `headful`. A label needs every test that names it; failing `static` leaves no labels. Every
   exam has fresh nonces; a graded or replaced exam's pages answer 404. Pages live on the hub: exam URLs use the address the worker reached the hub at
   (the claim's `Host`). The claim gives an exam's jobs out all at once, beyond `free`, and the job carries `exam_origin`: the worker lets that host through its
-  SSRF guard for that one job (a normal job to the hub is `refused`). Without that the exam would take as long as its slowest test times the number of slots.
+  SSRF guard for that one job (a normal job to the hub is `refused`). Beyond `free` so the tests run side by side: the 4 s challenge is the exam's floor, not 8 tests in a row.
 - **When**: first claim (an ungraded worker gets exam jobs only; its labels are empty; a job submitted meanwhile counts it as capable and waits), every
   `EXAM_EVERY_MS` (24 h), a new worker version (the worker's `WORKER_VERSION`, default the package version), `worker_error` whose message starts with
   `browser_launch` (the worker prefixes it), and 5 `network` outcomes in a row over at least 3 sites (counted per worker, any other outcome resets it). A re-exam keeps
   the old labels until graded, except after a launch failure: `browser` and `headful` go at once. A worker that has lost labels (launch failure, failed
-  `static`) sits the exam again every `EXAM_RETRY_MS` (5 s) until it earns them back. A running exam older than 2 minutes is replaced.
+  `static`) sits the exam again every `EXAM_RETRY_MS` (3 s) until it earns them back. A running exam older than 2 minutes is replaced.
 - Fleet: workers carry `exam_at` (when the last exam was graded; null = never) and `examining`.
 - `no_capable_worker` at submit: workers are online and none holds the job's labels (an ungraded one counts as capable) → born `failed`, the ticket
   carries `error`. With no worker online at all (a fresh hub, workers between polls) the job waits: a restart must not fail the queue.

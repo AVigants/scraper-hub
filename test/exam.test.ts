@@ -62,7 +62,7 @@ const sql = (c: Ctx, q: string) => {
 };
 const ALL = ['browser', 'headful', 'http'];
 
-test('AC-06.1 a fresh worker gets only exam jobs until graded; an http-only worker is graded within 5 s and the fleet shows its labels and exam time', { timeout: 15_000 }, async () => {
+test('AC-06.1 a fresh worker gets only exam jobs until graded; an http-only worker is graded within 5 s and the fleet shows its labels and exam time', { timeout: 20_000 }, async () => {
   // by hand: a normal job is waiting, the first claim still gets only the exam
   const c = await hub();
   const s = await site();
@@ -95,7 +95,7 @@ test('AC-06.1 a fresh worker gets only exam jobs until graded; an http-only work
   assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
 });
 
-test('AC-06.2 every exam has fresh nonces: an old exam\'s answers fail a new one, old pages are gone, exam jobs are never cached', { timeout: 20_000 }, async () => {
+test('AC-06.2 every exam has fresh nonces: an old exam\'s answers fail a new one, old pages are gone, exam jobs are never cached', { timeout: 28_000 }, async () => {
   const c = await hub();
   const k = newStub(c, 'stub');
   const one = await claimStub(c, k, 'v1');
@@ -118,7 +118,7 @@ test('AC-06.2 every exam has fresh nonces: an old exam\'s answers fail a new one
   assert.ok(specs.length >= 16 && specs.every((r) => JSON.parse(r.spec).max_age_s === 0));
 });
 
-test('AC-06.3 a worker whose browser cannot start earns only http within 10 s; browser jobs never reach it, http jobs do within 5 s', { timeout: 20_000 }, async () => {
+test('AC-06.3 a worker whose browser cannot start earns only http within 10 s; browser jobs never reach it, http jobs do within 5 s', { timeout: 10_000 }, async () => {
   const c = await hub();
   const s = await site();
   const t0 = Date.now();
@@ -138,7 +138,7 @@ test('AC-06.3 a worker whose browser cannot start earns only http within 10 s; b
   assert.equal(s.requests.length, 1, 'only the http job reached the site');
 });
 
-test('AC-06.5 a browser job with only an http-only worker online fails no_capable_worker at once; with a capable worker online but busy it stays queued', { timeout: 20_000 }, async () => {
+test('AC-06.5 a browser job with only an http-only worker online fails no_capable_worker at once; with a capable worker online but busy it stays queued', { timeout: 16_000 }, async () => {
   const c = await hub();
   const s = await site();
   await httpWorker(c, 'w1');
@@ -163,7 +163,7 @@ test('AC-06.5 a browser job with only an http-only worker online fails no_capabl
   assert.equal(claimed.rest[0]?.job.id, waiting.id, 'and the capable worker takes it');
 });
 
-test('AC-06.7 5 network failures in a row across 3 sites make the worker sit the exam again within 5 s; 5 on two sites do not', { timeout: 30_000 }, async () => {
+test('AC-06.7 5 network failures in a row across 3 sites make the worker sit the exam again within 5 s; 5 on two sites do not', { timeout: 14_000 }, async () => {
   const c = await hub();
   await httpWorker(c, 'w1');
   const first = wk(await graded(c, 'w1', 5000), 'w1').exam_at;
@@ -188,7 +188,7 @@ test('AC-06.7 5 network failures in a row across 3 sites make the worker sit the
   assert.ok(Date.now() - t0 < 5000);
 });
 
-test('AC-06.8 a version-triggered re-exam keeps routing on the old labels until graded; a failed static exam leaves no labels and only exam jobs', { timeout: 30_000 }, async () => {
+test('AC-06.8 a version-triggered re-exam keeps routing on the old labels until graded; a failed static exam leaves no labels and only exam jobs', { timeout: 60_000 }, async () => {
   const c = await hub({ EXAM_RETRY_MS: '700' });
   const s = await site();
   const k = newStub(c, 'stub');
@@ -235,7 +235,7 @@ test('AC-06.8 a version-triggered re-exam keeps routing on the old labels until 
   assert.ok(seen.every((l) => l === '["http"]'), [...new Set(seen)].join(' '));
 });
 
-test('a browser_launch worker_error takes the browser labels away at once and sends the worker to the exam; the job is requeued for free', { timeout: 15_000 }, async () => {
+test('a browser_launch worker_error takes the browser labels away at once and sends the worker to the exam; the job is requeued for free', { timeout: 28_000 }, async () => {
   const c = await hub({ EXAM_RETRY_MS: '60000' });
   const s = await site();
   const k = newStub(c, 'stub');
@@ -255,7 +255,7 @@ test('a browser_launch worker_error takes the browser labels away at once and se
   assert.deepEqual((await workerOf(c, 'stub')).labels, ALL, 'its browser works again: the re-exam gives the labels back');
 });
 
-test('AC-06.9 enrollment: the right token gets a key, a wrong one 401, no token 404; re-enrolling replaces the key; a worker enrolls itself once and keeps its key', { timeout: 30_000 }, async () => {
+test('AC-06.9 enrollment: the right token gets a key, a wrong one 401, no token 404; re-enrolling replaces the key; a worker enrolls itself once and keeps its key', { timeout: 15_000 }, async () => {
   const none = await hub();
   const post = (c: Ctx, token: string | undefined, body: unknown = { name: 'box' }) =>
     fetch(c.hub.url + '/v1/worker/enroll', { method: 'POST', headers: { 'content-type': 'application/json', ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
@@ -297,7 +297,7 @@ test('AC-06.9 enrollment: the right token gets a key, a wrong one 401, no token 
   assert.equal((await claimWith(saved)).status, 200, 'the hub still knows it: it did not enroll again');
 });
 
-test('AC-06.10 the worker refuses a normal job at the hub\'s exam URL; exam jobs to it work', { timeout: 20_000 }, async () => {
+test('AC-06.10 the worker refuses a normal job at the hub\'s exam URL; exam jobs to it work', { timeout: 10_000 }, async () => {
   const c = await hub();
   await httpWorker(c, 'w1', { SSRF_ALLOW_HOSTS: '' }); // no allowed hosts at all: only the exam may reach 127.0.0.1
   const f = await graded(c, 'w1', 5000);

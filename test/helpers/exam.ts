@@ -31,7 +31,7 @@ const result = (c: Ctx, key: string, attemptId: string, extra: object) =>
 
 // One claim with no hold; the exam jobs in it (when `all` is false, anything else it got is returned in `rest`).
 export async function claimStub(c: Ctx, key: string, version = 'v1', free = 1) {
-  const res = await c.post('/v1/worker/claim', { free, labels: [], version, hold_ms: 0 }, { key });
+  const res = await c.post('/v1/worker/claim', { free, labels: ['http', 'browser', 'headful'], version, hold_ms: 0 }, { key }); // declared labels: the hub must ignore them
   const jobs = ((await res.json()) as { jobs: ExamJob[] }).jobs;
   return { exam: jobs.filter((j) => j.exam_origin), rest: jobs.filter((j) => !j.exam_origin) };
 }
