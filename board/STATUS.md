@@ -2,7 +2,7 @@
 
 | # | Slice | Track | Depends on | Status | Round | Notes |
 |---|---|---|---|---|---|---|
-| 00 | Scaffold | core | — | todo | | |
+| 00 | Scaffold | core | — | dev r1 | 1 | |
 | 01 | Tracer bullet (http engine) | core | 00 | todo | | |
 | 02 | Browser engine | worker | 01 | todo | | |
 | 03 | Batches, lanes, long-poll | hub | 01 | todo | | |
