@@ -29,7 +29,30 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
 - `bash scripts/gate.sh [dir]` (`npm run gate` once slice 00 lands): build + full suite, `REPEAT=n` runs it n
   times. What the dev stop hook, QA and the lead run.
 - `bash .claude/hooks/test.sh`: checks the guard and stop hooks.
-- Planned: `npm test`, `npm run hub` (:3060), `npm run worker`, `npm run key -- client <name>`.
+- `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`).
+- `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
+  `npm run worker` (stub until slice 01).
+- `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- list` · `key -- revoke <name>`.
+- Hub: `GET /v1/health` (open), `GET /v1/whoami` (Bearer client key), Swagger `/docs`, OpenAPI JSON `/docs-json`.
+
+## Layout
+
+```
+src/contract/   zod job/result/worker schemas (so far: CONTRACT_VERSION)
+src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), db.ts (node:sqlite, WAL, schema in code),
+                clients.service.ts (sha256 key store), auth.ts (global guard, @Public(), @CurrentClient()), key-cli.ts
+src/worker/     main.ts (stub: exits "not built yet")
+test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub on port 0 + temp DATA_DIR),
+                qa/ (QA's regression .test.mjs, run by npm test)
+```
+
+## Gotchas
+
+- Nest 12 is ESM-only: local imports need the `.js` suffix. `@nestjs/swagger` 12 needs TypeScript ≤ 6.
+- Config is env + documented defaults only (`src/hub/config.ts`); never bake `ENV` into an image (alpha trap).
+- Tests spawn the compiled hub (`dist/src/hub/main.js`) with `PORT=0` and a temp `DATA_DIR`, read the port from the
+  "listening on" log line, stop it by PID. Never port 3060.
+- `npm run key` / `hub` / `worker` run `tsc` first, so `dist/` is current.
 
 ## Diary
 
