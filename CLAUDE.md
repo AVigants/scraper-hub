@@ -29,6 +29,10 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
 - `bash scripts/gate.sh [dir]` (`npm run gate` once slice 00 lands): build + full suite, `REPEAT=n` runs it n
   times. What the dev stop hook, QA and the lead run.
 - `bash .claude/hooks/test.sh`: checks the guard and stop hooks.
+- `bash scripts/run.sh <command>`: the only way to run heavy work (a test run or one file, a hub/worker by hand, anything
+  with Chromium). One at a time machine-wide, own cgroup capped at 5 CPUs / 8 GB / no swap, killed after 600 s
+  (`RUN_TIMEOUT_S`), whole cgroup killed afterwards. `gate.sh` uses it. The guard refuses bare `node --test`, `npm test`
+  and hand-started hubs/workers. Details: board/README.md "Machine resources".
 - `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
   `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`).
@@ -84,3 +88,4 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
 - Slice 00 merged (QA r1 pass): Nest 12 hub, SQLite clients, key CLI, health/whoami, Swagger, test harness. 21 tests incl. test/qa/00.
 - Slice 01 merged (QA r1 pass): job contract, hub job + worker routes, leases, http engine, worker loop. Lead fixed spec gap (worker stub test) and caught an AC-01.6 test race in gate. 90 tests on main. 407 → `network` carry-over noted in slice 05 spec.
 - Slice 03 merged (QA r1 pass): batches, bulk/priority lanes with caps, long-poll claim, `?wait`, deadlines. 132 tests on main. Slice 02 back to dev: gate red on Chromium leftovers + a hung test file under load.
+- Board change c8c7370 (Arthur's planning session): every heavy run through `scripts/run.sh` (lock, cgroup 5 CPU / 8 GB, 600 s, cgroup kill catches detached Chromium), `--test-concurrency=3`, guard refuses bare test runs. Cause: 04:58 overload (dev 02 ran 3 suites at once to "reproduce load", 65 hub/worker procs, ~8 GB). Devs 02 and 04 told to merge main; QA 04 told to use run.sh.
