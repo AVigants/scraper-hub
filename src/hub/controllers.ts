@@ -1,12 +1,13 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Post, Query, Res } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ApiBearerAuth } from '@nestjs/swagger';
-import type { Response } from 'express';
-import { ClaimRequest, LeaseRequest, WorkerResult } from '../contract/index.js';
-import { CurrentClient, CurrentWorker, WorkerOnly } from './auth.js';
+import type { Request, Response } from 'express';
+import { ClaimRequest, EnrollRequest, LeaseRequest, WorkerResult } from '../contract/index.js';
+import { CurrentClient, CurrentWorker, Public, WorkerOnly } from './auth.js';
 import type { ClientRow } from './clients.service.js';
+import { config } from './config.js';
 import { DispatchService } from './dispatch.service.js';
 import { JobsService, MAX_BATCH, MAX_WAIT_S } from './jobs.service.js';
-import type { WorkerRow } from './workers.service.js';
+import { type WorkerRow, WorkersService } from './workers.service.js';
 
 const FINAL = ['done', 'failed', 'cancelled'];
 
@@ -83,15 +84,31 @@ export class BatchesController {
 @WorkerOnly()
 @Controller('v1/worker')
 export class WorkerController {
-  constructor(private readonly dispatch: DispatchService) {}
+  constructor(
+    private readonly dispatch: DispatchService,
+    private readonly workers: WorkersService,
+  ) {}
+
+  // A new box asks for its own key with the hub's ENROLL_TOKEN as its bearer; no token configured = no such route. The key is shown once.
+  @Post('enroll')
+  @Public()
+  @HttpCode(200)
+  enroll(@Req() req: Request, @Body() raw: unknown) {
+    if (!config().enrollToken) throw new NotFoundException();
+    if (!this.workers.tokenOk(req.headers.authorization?.match(/^Bearer (.+)$/)?.[1])) throw new UnauthorizedException();
+    const body = EnrollRequest.safeParse(raw); // after the token check: a stranger learns nothing from the validation errors
+    if (!body.success) throw new BadRequestException(body.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`));
+    return { name: body.data.name, key: this.workers.enroll(body.data.name) };
+  }
 
   // Held while idle; a worker that hangs up stops being served (abort), and a stopping hub answers 503.
+  // The exam's pages are served by this hub: exam jobs point at the address this worker used to reach it.
   @Post('claim')
   @HttpCode(200)
-  claim(@CurrentWorker() worker: WorkerRow, @Body({ schema: ClaimRequest }) body: ClaimRequest, @Res({ passthrough: true }) res: Response) {
+  claim(@CurrentWorker() worker: WorkerRow, @Body({ schema: ClaimRequest }) body: ClaimRequest, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const ac = new AbortController();
     res.on('close', () => !res.writableFinished && ac.abort());
-    return this.dispatch.claim(worker, body, ac.signal);
+    return this.dispatch.claim(worker, body, ac.signal, `${req.protocol}://${req.get('host')}`);
   }
 
   @Post('lease')

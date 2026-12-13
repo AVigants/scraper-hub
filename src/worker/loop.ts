@@ -8,7 +8,7 @@ import { type EngineResult, runHttp } from './http-engine.js';
 //========== VARIABLES ==========
 export type Cfg = { hubUrl: string; key: string; name: string; slots: number; pollMs: number; allowHosts: string[]; version: string };
 
-const LABELS = ['http', 'browser']; // declared, not yet exam-verified (slice 06)
+const LABELS = ['http', 'browser', 'headful']; // what this worker offers; the hub ignores it unless it runs with EXAM_OFF (labels come from the exam)
 const HUB_TIMEOUT_MS = 20_000;
 const CLAIM_HOLD_MS = 25_000; // an idle worker asks the hub to hold its claim this long (the hub may hold less)
 const RESULT_TRIES = 10;
@@ -46,11 +46,13 @@ async function postResult(cfg: Cfg, result: WorkerResult) {
   log(`result ${result.attempt_id}: gave up; the lease will expire and the hub re-queues the job`);
 }
 
-async function runJob(cfg: Cfg, attemptId: string, rawSpec: unknown): Promise<void> {
+// examOrigin: set by the hub on an exam job only; its host is let through the SSRF guard for this one job (a normal job to it is refused).
+async function runJob(cfg: Cfg, attemptId: string, rawSpec: unknown, examOrigin?: string): Promise<void> {
   let out: EngineResult;
   try {
     const spec = JobSpec.parse(rawSpec);
-    out = spec.engine === 'http' ? await runHttp(spec, cfg.allowHosts) : await runBrowser(spec, cfg.allowHosts);
+    const allow = examOrigin ? [...cfg.allowHosts, new URL(examOrigin).hostname.replace(/^\[|\]$/g, '')] : cfg.allowHosts;
+    out = spec.engine === 'http' ? await runHttp(spec, allow) : await runBrowser(spec, allow);
   } catch (e) {
     out = { outcome: 'worker_error', http_status: null, final_url: null, scraped_at: new Date().toISOString(), error: (e as Error).message, data: null, warnings: [], timings: { queue_ms: 0, nav_ms: 0, challenge_ms: 0, script_ms: 0, total_ms: 0 } };
   }
@@ -86,11 +88,11 @@ export async function runLoop(cfg: Cfg): Promise<never> {
         if (!res.ok) throw new Error(`claim: HTTP ${res.status} ${await res.text()}`);
         const claim = ClaimResponse.parse(await res.json());
         leaseMs = claim.lease_ms;
-        for (const { attempt_id, job } of claim.jobs) {
+        for (const { attempt_id, job, exam_origin } of claim.jobs) {
           active.add(attempt_id);
           started++;
           log(`start ${job.id} (attempt ${attempt_id})`);
-          void runJob(cfg, attempt_id, job.spec).finally(() => active.delete(attempt_id));
+          void runJob(cfg, attempt_id, job.spec, exam_origin).finally(() => active.delete(attempt_id));
         }
       }
       failures = 0;

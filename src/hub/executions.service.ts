@@ -33,6 +33,7 @@ export class Executions {
 
   // The execution's lane: priority while any of its live tickets is priority.
   lane(id: string): string {
+    if ((this.db.prepare('SELECT lane FROM jobs WHERE id = ?').get(id) as { lane: string } | undefined)?.lane === 'exam') return 'exam';
     const r = this.db
       .prepare("SELECT 1 FROM jobs WHERE (id = ? OR joined_to = ?) AND lane = 'priority' AND status IN ('queued', 'running') LIMIT 1")
       .get(id, id);

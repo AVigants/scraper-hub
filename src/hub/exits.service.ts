@@ -39,7 +39,7 @@ export class Exits {
   // Workers seen within ONLINE_MS, with their exits.
   online() {
     const since = new Date(Date.now() - config().onlineMs).toISOString();
-    const workers = this.db.prepare('SELECT id, name, labels, version, last_seen FROM workers WHERE last_seen >= ? ORDER BY id').all(since) as { id: number; name: string; labels: string; version: string | null; last_seen: string }[];
+    const workers = this.db.prepare('SELECT id, name, labels, version, last_seen, exam_at FROM workers WHERE last_seen >= ? ORDER BY id').all(since) as { id: number; name: string; labels: string; version: string | null; last_seen: string; exam_at: string | null }[];
     return workers.map((w) => ({
       ...w,
       labels: JSON.parse(w.labels) as string[],
@@ -47,18 +47,20 @@ export class Exits {
     }));
   }
 
-  // Can any online exit run a job for `site` needing `labels`, skipping `tried` IPs? 'none' = no online exit has the labels at all;
-  // 'closed' = there are some, but each one is benched on the site or already tried.
-  verdict(site: string, labels: string[], tried: ReadonlySet<string> = new Set()): 'ok' | 'none' | 'closed' {
+  // Can any online exit run a job for `site` needing `labels`, skipping `tried` IPs? 'none' = workers are online but none holds the labels;
+  // 'closed' = some does, but each of its exits is benched on the site or already tried; 'idle' = no worker is online (the hub just started, or
+  // they are between polls: the job waits). A worker that has not been graded yet may still earn any label: it counts.
+  verdict(site: string, labels: string[], tried: ReadonlySet<string> = new Set()): 'ok' | 'none' | 'closed' | 'idle' {
     const now = Date.now();
     let seen = false;
-    for (const w of this.online()) {
-      if (!labels.every((l) => w.labels.includes(l))) continue;
+    const online = this.online();
+    for (const w of online) {
+      if (w.exam_at && !labels.every((l) => w.labels.includes(l))) continue;
       for (const e of w.exits) {
         seen = true;
         if (!tried.has(e.ip) && !this.pacing.isBenched(e.ip, site, now)) return 'ok';
       }
     }
-    return seen ? 'closed' : 'none';
+    return seen ? 'closed' : online.length ? 'none' : 'idle';
   }
 }

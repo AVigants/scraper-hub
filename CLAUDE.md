@@ -35,11 +35,11 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
   and hand-started hubs/workers. Details: board/README.md "Machine resources".
 - `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`, then `dist/test/browser/*.chromium.js` alone (Chromium-heavy: next to other files it starved their timing tests), then `dist/test/bench/*.bench.js` alone: timing benchmarks are `test/bench/*.bench.ts` (not `.test.`, so the parallel glob skips them) so no other file's load skews them).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
-  `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`, `LAUNCH_TIMEOUT_MS`; needs Chromium and Xvfb).
+  `npm run worker` (env `HUB_URL`, `WORKER_KEY` or `ENROLL_TOKEN` + `DATA_DIR` (saves its key in `DATA_DIR/worker-key`), `WORKER_NAME`, `WORKER_VERSION`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`, `LAUNCH_TIMEOUT_MS`; needs Chromium and Xvfb).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
 - Hub: `GET /v1/health` (open), `GET /v1/whoami`, client routes `POST /v1/jobs[?wait=s]` (one job or `{ jobs: [...] }` ≤ 1000), `GET /v1/jobs/:id[?wait=s]`,
   `DELETE /v1/jobs/:id`, `GET` / `DELETE /v1/batches/:id` (Bearer client key),
-  worker routes `POST /v1/worker/claim|lease|result` (Bearer worker key; the wrong kind of key → 403), Swagger `/docs`, OpenAPI JSON `/docs-json`.
+  worker routes `POST /v1/worker/claim|lease|result` (Bearer worker key; the wrong kind of key → 403), `POST /v1/worker/enroll` (Bearer `ENROLL_TOKEN`; 404 without one), exam pages `GET /exam/:token/:test` (open, only while that exam runs), Swagger `/docs`, OpenAPI JSON `/docs-json`.
 
 ## Layout
 
@@ -52,12 +52,13 @@ src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), 
                 queues.service.ts (in-memory queues per (lane, site, labels), rebuilt from SQLite at boot; finish wake-ups),
                 executions.service.ts (cache read, in-flight dedup: joined tickets, promote on cancel / deadline, retention),
                 dispatch.service.ts (claim with long-poll + exit choice + gap wake-up timer, lease, idempotent result + retries, sweeper: expired leases + deadlines),
+                exam.service.ts (the exam: tests, pages, grading, triggers; labels come from it), exam.controller.ts (GET /exam/:token/:test),
                 exits.service.ts (exits workers report, online workers, `verdict()`: is an exit left for a site), pacing.service.ts (ledger / bench, host rules, gap + in-flight per (exit IP, site)),
                 fleet.controller.ts (GET /v1/fleet, /v1/hosts/:site), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
 src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim → run → post result with retries, lease renewal), exits.ts (the exit list, public-IP echo checks), http-engine.ts (fetch, classification),
                 browsers.ts (puppeteer-real-browser pool by (exit, headless), own Xvfb, idle close, kill by PID), browser-engine.ts (the browser job pipeline)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
-                helpers/api.ts (hub + keys + request helpers), helpers/fleet.ts (IP echo, workers with their own IP, fleet polling, stub claims with exits), helpers/proxy.ts (502 fault proxy), helpers/stack.ts (hub + worker + sites; checks no Chromium / Xvfb is left),
+                helpers/api.ts (hub + keys + request helpers), helpers/fleet.ts (IP echo, workers with their own IP, fleet polling, stub claims with exits), helpers/proxy.ts (502 fault proxy), helpers/stack.ts (hub + worker + sites; `worker()` adds more; checks no Chromium / Xvfb is left), helpers/exam.ts (a stub worker that sits the exam by hand: earns every label without Chromium),
                 helpers/procs.ts (/proc: a worker's browsers, Xvfb, display), fixtures/site.ts (local fixture site, incl. JS / challenge / hang pages),
                 bench/ (timing benchmarks, run alone after the rest), browser/ (`*.chromium.ts`: every Chromium test, one process, run alone before the benchmarks), qa/ (QA's regression .test.mjs, run by npm test)
 ```
@@ -93,6 +94,11 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
   `MAX_PARALLEL=64` and `BENCH_MS=1` (one fixture site takes many jobs at once and many blocks); `test/exits.test.ts` sets them back.
   A stub claim without `exits` is one `direct` exit without IP. 3 blocks in a row bench an IP on a site for `BENCH_MS`; a new job for a site benched on every
   online exit fails `no_capable_worker` at submit. Pacing tests use gaps ≥ 1 s and check starts at the fixture (`site.times`).
+- Exam (slice 06): labels come from the hub's exam, never from the claim; test hubs run with `EXAM_OFF=1` (`test/helpers/hub.ts` and the five `test/qa/0N/harness.mjs` set it: labels = what the claim says),
+  slice 06's own tests clear it (`EXAM_OFF: ''`). An http-only test worker = `CHROME_PATH=/nonexistent` (its exam fails the browser tests at once, no Chromium). A stub that must pass the exam uses
+  `test/helpers/exam.ts` (`passExam`, `sitExam`). A browser job (headless false by default) needs `headful`: stubs claiming it send `['browser', 'headful']`. Jobs nobody can run fail `no_capable_worker`
+  at submit once some worker is online and none holds the labels; a test that needs such a job to stay queued first makes a worker that holds the label and is busy (a claim with `free: 0`).
+  A running exam's pages exist only until it is graded. The exam's jobs go out in one claim beyond `free`, skip pacing and the ledger, and carry `exam_origin` (the worker's SSRF guard lets that host through for that job).
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

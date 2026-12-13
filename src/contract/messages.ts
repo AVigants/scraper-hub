@@ -24,7 +24,8 @@ export type ClaimRequest = z.infer<typeof ClaimRequest>;
 // job.spec is validated again by the worker (JobSpec) before it runs
 export const ClaimResponse = z.object({
   lease_ms: z.int().positive(),
-  jobs: z.array(z.object({ attempt_id: z.string(), job: z.object({ id: z.string(), spec: z.unknown() }), exit: Exit.optional() })),
+  // exam_origin: set on an exam job only, the hub's own origin; the worker's SSRF guard lets that one job reach it
+  jobs: z.array(z.object({ attempt_id: z.string(), job: z.object({ id: z.string(), spec: z.unknown() }), exit: Exit.optional(), exam_origin: z.string().optional() })),
 });
 export type ClaimResponse = z.infer<typeof ClaimResponse>;
 
@@ -65,3 +66,7 @@ export const HostRule = z.strictObject({
   note: z.string().max(500).nullable().default(null),
 });
 export type HostRule = z.infer<typeof HostRule>;
+
+// POST /v1/worker/enroll: a new box asks for its own key (Authorization: Bearer <ENROLL_TOKEN>).
+export const EnrollRequest = z.strictObject({ name: z.string().regex(/^[A-Za-z0-9._-]{1,64}$/, 'letters, digits, . _ - (1 to 64)') });
+export type EnrollRequest = z.infer<typeof EnrollRequest>;

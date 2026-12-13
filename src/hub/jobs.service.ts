@@ -62,8 +62,9 @@ export class JobsService {
     const ident = identity(spec);
     const hit = this.exec.cached(ident, spec.max_age_s);
     const leader = hit ? undefined : this.exec.leader(ident);
-    // A new execution for a site that is benched on every online exit fails now, not at its deadline.
-    const noExit = !hit && !leader && this.pacing.benched().length > 0 && this.exits.verdict(s, labels) === 'closed';
+    // A new execution fails now, not at its deadline, when workers are online and none holds the labels, or when every exit that does is benched on the site.
+    const v = hit || leader ? 'ok' : this.exits.verdict(s, labels);
+    const noExit = v === 'none' || (v === 'closed' && this.pacing.benched().length > 0);
     const status = hit ? 'done' : noExit ? 'failed' : (leader?.status ?? 'queued');
     const iso = now.toISOString();
     this.db
@@ -71,7 +72,7 @@ export class JobsService {
         'INSERT INTO jobs (id, client_id, spec, engine, lane, status, deadline_at, created_at, batch_id, site, labels, identity, joined_to, cached, result_id, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       )
       .run(id, client.id, JSON.stringify(spec), spec.engine, lane, status, deadline.toISOString(), iso, batchId, s, labels.join(','), ident, leader?.id ?? null, hit ? 1 : 0, hit?.id ?? null, hit || noExit ? iso : null);
-    const error = noExit ? { class: 'no_capable_worker', message: 'every online exit is benched on this site' } : undefined;
+    const error = noExit ? { class: 'no_capable_worker', message: v === 'none' ? `no online worker holds the labels this job needs: ${labels.join(', ')}` : 'every online exit is benched on this site' } : undefined;
     if (error) this.db.prepare('UPDATE jobs SET error_class = ?, error = ? WHERE id = ?').run(error.class, error.message, id);
     return { id, status, lane, site: s, labels, join: leader, error };
   }

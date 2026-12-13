@@ -15,7 +15,7 @@ test('AC-02.12 worker_error: re-queued for free, at most 3 times per job, then f
   hubs.push(c.hub);
   const { id } = await (await c.submit({ url: 'http://127.0.0.1/p?n=1', engine: 'browser', retry: { count: 0 }, pacing: { gap_ms: [0, 0] } })).json();
   const crash = async () => {
-    const att = (await c.claim(1, ['browser'])).jobs[0];
+    const att = (await c.claim(1, ['browser', 'headful'])).jobs[0];
     assert.equal(att.job.id, id);
     const res = await c.result(att.attempt_id, { outcome: 'worker_error', http_status: null, final_url: null, error: 'Target closed', html: undefined });
     assert.deepEqual(res, { applied: true });
@@ -33,5 +33,5 @@ test('AC-02.12 worker_error: re-queued for free, at most 3 times per job, then f
   assert.equal(last.error.class, 'worker_error');
   assert.equal(last.result.outcome, 'worker_error');
   assert.equal(last.attempts.length, 4);
-  assert.deepEqual((await c.claim(1, ['browser'])).jobs, []);
+  assert.deepEqual((await c.claim(1, ['browser', 'headful'])).jobs, []);
 });

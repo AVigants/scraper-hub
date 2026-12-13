@@ -71,7 +71,7 @@ test('AC-05.1 fleet shows a worker\'s exits and public IPs within 2 s of its fir
     assert.deepEqual(w.exits, [{ name: 'direct', pool: 'direct', country: null, public_ip: IP1, benched: [] }]);
     assert.equal(w.online, true);
     assert.equal(w.in_flight, 0);
-    assert.deepEqual(w.labels, ['http', 'browser']);
+    assert.deepEqual(w.labels, ['browser', 'headful', 'http']); // the hub runs with EXAM_OFF here: what the worker offers
   }
   assert.deepEqual(f.queues, { exam: 0, priority: 0, bulk: 0 });
   // 3 blocks served by whichever of the two workers: the IP is benched for both (one ledger row), and not for a third IP

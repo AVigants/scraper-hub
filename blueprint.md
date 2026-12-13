@@ -1,6 +1,6 @@
 # ScraperHub v1 — Blueprint
 
-Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00 to 05 (see `CLAUDE.md`). The alpha (`../scraperhub`,
+Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00 to 06 (see `CLAUDE.md`). The alpha (`../scraperhub`,
 `../scraperhub-worker`, live on the Pi) stays untouched until its callers move.
 
 ## What it is
@@ -202,7 +202,7 @@ slots, each with `{ attempt_id, job, exit }`: the hub picks the exit.
 1. Lanes in order: exam → priority → bulk.
 2. Inside a lane, iterate **sites, not jobs**: in-memory FIFO queues per (lane, site), ordered by their oldest
    job (built: one queue per (lane, site, required labels), so a site's jobs a worker can't take never hide the ones it can; a job's labels are
-   its engine plus `requires` until slice 06 derives the rest; claim takes the queue whose head id is oldest, one look per queue). One eligibility check per site, so 50k queued jobs for one site in its pacing gap cost nothing (a job
+   its engine, `headful` for a browser job that is not headless, plus `requires` (slice 07 adds `proxy:<pool>`); claim takes the queue whose head id is oldest, one look per queue). One eligibility check per site, so 50k queued jobs for one site in its pacing gap cost nothing (a job
    scan would be O(queue) on every claim).
 3. A site is eligible for this worker when the job's labels ⊆ the worker's labels and one of the worker's exits
    in the job's pool is: not benched on the site, not in this job's `tried_by` (for `blocked` retries), past its
@@ -309,6 +309,31 @@ Built (slice 05):
   key, keeps it in its data volume, and takes the exam. Re-enrolling a name replaces its key (rebuilt box). A hub
   CLI mints client keys, and worker keys by hand. Dropped alpha rules: one worker per IP (IP-keyed pacing handles
   shared IPs), 72 h revocation, generated names.
+
+Built (slice 06):
+- **Labels** are `http`, `browser`, `headful` (`proxy:<pool>` comes with slice 07); the `labels` a worker sends in its claim are ignored (kept in the
+  message, unused). A job needs its engine, `headful` when `engine: browser` and `browser.headless` is false (the default), and its `requires`.
+- **The exam** (`exam.service.ts`, pages at `GET /exam/:token/:test`, no key, only while that exam runs): 8 ordinary jobs in lane `exam`, `max_age_s: 0`,
+  `retry.count: 0`, pinned to one worker by the label `worker:<id>` and to its `direct` exit, outside pacing and the ledger (site `exam:<token>:<test>`),
+  no identity (so never cached). `static` (http) → `http`; `b-js`, `b-delayed`, `b-redirect` (302, 302, a JS redirect, the page), `b-status` (a 404 in
+  `accept_status`) with `headless: true` → `browser`; `h-js`, `h-challenge` (a bot-check page that clears 4 s after its first hit), `h-echo` (UA, header,
+  cookie, locale echoed back) with `headless: false` → `headful`. A label needs every test that names it; failing `static` leaves no labels. Every
+  exam has fresh nonces; a graded or replaced exam's pages answer 404. Pages live on the hub: exam URLs use the address the worker reached the hub at
+  (the claim's `Host`). The claim gives an exam's jobs out all at once, beyond `free`, and the job carries `exam_origin`: the worker lets that host through its
+  SSRF guard for that one job (a normal job to the hub is `refused`). Without that the exam would take as long as its slowest test times the number of slots.
+- **When**: first claim (an ungraded worker gets exam jobs only; its labels are empty; a job submitted meanwhile counts it as capable and waits), every
+  `EXAM_EVERY_MS` (24 h), a new worker version (the worker's `WORKER_VERSION`, default the package version), `worker_error` whose message starts with
+  `browser_launch` (the worker prefixes it), and 5 `network` outcomes in a row over at least 3 sites (counted per worker, any other outcome resets it). A re-exam keeps
+  the old labels until graded, except after a launch failure: `browser` and `headful` go at once. A worker that has lost labels (launch failure, failed
+  `static`) sits the exam again every `EXAM_RETRY_MS` (5 s) until it earns them back. A running exam older than 2 minutes is replaced.
+- Fleet: workers carry `exam_at` (when the last exam was graded; null = never) and `examining`.
+- `no_capable_worker` at submit: workers are online and none holds the job's labels (an ungraded one counts as capable) → born `failed`, the ticket
+  carries `error`. With no worker online at all (a fresh hub, workers between polls) the job waits: a restart must not fail the queue.
+- Enrollment: `POST /v1/worker/enroll { name }` with `Authorization: Bearer <ENROLL_TOKEN>` → `{ name, key }` (shown once, only the hash is stored); no
+  `ENROLL_TOKEN` on the hub → 404, a wrong token → 401, checked before the body. Re-enrolling a name replaces its key and resets its labels and exam. A worker
+  with `ENROLL_TOKEN` and no `WORKER_KEY` reads `DATA_DIR/worker-key` or enrolls and writes it (mode 0600). shortcut: a saved key the hub no longer accepts is not replaced.
+- Hub knobs: `EXAM_EVERY_MS`, `EXAM_RETRY_MS`, `EXAM_DELAY_MS` (the delayed page, 1500), `EXAM_CHALLENGE_MS` (4000), `ENROLL_TOKEN`, and `EXAM_OFF=1` (tests of
+  earlier slices only: no exams, labels as the worker declares them; the test helpers set it, slice 06's own tests clear it).
 
 ## BigQuery logger
 

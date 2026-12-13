@@ -97,6 +97,7 @@ export async function runBrowser(spec: JobSpec, allowHosts: string[]): Promise<E
     if (err instanceof Done) Object.assign(out, { outcome: err.outcome, error: err.message });
     else {
       out.error = firstLine(err.message);
+      if (/^cannot launch the browser/.test(err.message)) out.error = `browser_launch: ${out.error}`; // the hub takes the worker's browser labels away on this
       out.outcome = /^Navigation timeout/.test(err.message) ? 'timeout' : /^net::ERR_/.test(err.message) ? 'network' : 'worker_error';
       if (out.outcome === 'worker_error' && tab && DEAD.test(err.message)) await recycle(tab).catch(() => {});
     }

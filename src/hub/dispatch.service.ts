@@ -3,6 +3,7 @@ import { type ClaimRequest, type JobSpec, type WorkerResult, site, ulid } from '
 import { config } from './config.js';
 import { Db } from './db.js';
 import { Executions } from './executions.service.js';
+import { EXAM_SITE, ExamService, pinned } from './exam.service.js';
 import { Exits, type Slot } from './exits.service.js';
 import { writeExtras } from './extras.js';
 import { Pacing } from './pacing.service.js';
@@ -11,9 +12,10 @@ import { type WorkerRow, WorkersService } from './workers.service.js';
 
 const EXTRA_KEYS = ['html', 'headers', 'cookies', 'console'] as const;
 const MAX_WORKER_ERRORS = 3; // free re-runs per job; the next worker_error fails it
+const EXAM_JOBS_MAX = 64; // an exam's jobs all go out in one claim, whatever the worker's free slots (they run side by side, and the exam is quick)
 const NEVER_RETRIED = new Set(['http_4xx', 'script_error', 'refused']); // even when the job's retry.on lists them: the caller's problem, not the exit's
 
-type Claimed = { attempt_id: string; job: { id: string; spec: unknown }; exit: { name: string; pool: string; country: string | null; public_ip: string | null } }[];
+type Claimed = { attempt_id: string; job: { id: string; spec: unknown }; exit: { name: string; pool: string; country: string | null; public_ip: string | null }; exam_origin?: string }[];
 type Claimer = { worker: WorkerRow; free: number; labels: Set<string>; exits: Slot[]; wakeAt: number }; // wakeAt: when a gated site opens for this claim
 type Waiter = Claimer & { fire: (jobs: Claimed) => void; fail: (e: Error) => void };
 
@@ -38,6 +40,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     private readonly exec: Executions,
     private readonly exits: Exits,
     private readonly pacing: Pacing,
+    private readonly exam: ExamService,
   ) {
     queues.onQueued(() => this.flush());
     pacing.onChange(() => this.flush());
@@ -70,9 +73,9 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
 
   // Nothing eligible → the request is held (up to CLAIM_HOLD_MS, or the worker's own hold_ms) until a job is queued.
   // Taking and registering the waiter happen in one tick, so a job queued in between cannot be missed.
-  claim(worker: WorkerRow, req: ClaimRequest, signal: AbortSignal): Promise<{ lease_ms: number; jobs: Claimed }> {
-    this.workers.declare(worker.id, req.labels, req.version);
-    const w: Claimer = { worker, free: req.free, labels: new Set(req.labels), exits: this.exits.update(worker, req.exits), wakeAt: Infinity };
+  claim(worker: WorkerRow, req: ClaimRequest, signal: AbortSignal, origin: string): Promise<{ lease_ms: number; jobs: Claimed }> {
+    this.exam.claimed(worker, req, origin);
+    const w: Claimer = { worker, free: req.free, labels: new Set(), exits: this.exits.update(worker, req.exits), wakeAt: Infinity };
     const reply = (jobs: Claimed) => ({ lease_ms: this.leaseMs, jobs });
     const jobs = this.take(w);
     const hold = Math.min(req.hold_ms ?? this.holdMs, this.holdMs);
@@ -89,12 +92,19 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
 
   // Queue → running, one transaction: the attempt row, the lease, the job's spec for the worker. The exit is the hub's choice:
   // the worker's exit that is past its gap on the site, under max_parallel, not benched there, and not one this job was blocked on.
+  // Exam jobs first and beyond `free` (pinned to this worker, on its direct exit, outside pacing), then normal jobs for the labels it holds.
   private take(w: Claimer): Claimed {
     if (w.free <= 0) return [];
     w.wakeAt = Infinity;
+    w.labels = new Set([...this.workers.labels(w.worker.id), pinned(w.worker.id)]); // read again on every look: an exam may have changed them while the claim was held
+    return [...this.takeFrom(w, EXAM_JOBS_MAX, ['exam']), ...this.takeFrom(w, w.free, ['priority', 'bulk'])];
+  }
+
+  private takeFrom(w: Claimer, n: number, lanes: string[]): Claimed {
     const now = Date.now();
-    const picked = this.queues.take<Slot[], { slot: Slot; spec?: string }>(w.labels, w.free, {
+    const picked = this.queues.take<Slot[], { slot: Slot; spec?: string; exam?: string }>(w.labels, n, {
       open: (s) => {
+        if (s.startsWith(EXAM_SITE)) return w.exits.filter((e) => e.name === 'direct').slice(0, 1);
         const open: Slot[] = [];
         for (const e of w.exits) {
           const at = this.pacing.opensAt(e.ip, s, now);
@@ -109,13 +119,14 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         return ok.length ? { slot: ok[0] } : undefined;
       },
       commit: (id, p, s) => {
-        const row = this.db.prepare('SELECT spec FROM jobs WHERE id = ?').get(id) as { spec: string } | undefined;
+        const row = this.db.prepare('SELECT spec, exam FROM jobs WHERE id = ?').get(id) as { spec: string; exam: string | null } | undefined;
         if (!row) return; // gone (retention): nothing to start
         p.spec = row.spec;
         // shortcut: pacing is enforced here, so the site sees a request up to the worker's hand-off jitter (60-120 ms under load) short of the gap; upgrade if a target ever needs exact spacing (worker-side start_after)
-        this.pacing.start(p.slot.ip, s, now, (JSON.parse(row.spec) as JobSpec).pacing.gap_ms);
+        if (row.exam) p.exam = row.exam;
+        else this.pacing.start(p.slot.ip, s, now, (JSON.parse(row.spec) as JobSpec).pacing.gap_ms);
       },
-    });
+    }, lanes);
     const jobs: Claimed = [];
     if (!picked.length) return jobs;
     this.db.tx(() => {
@@ -128,7 +139,8 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         this.db.prepare("UPDATE jobs SET status = 'running', attempt_id = ?, lease_until = ? WHERE id = ?").run(attemptId, this.leaseUntil(), id);
         this.exec.mirror(id, 'queued', 'running');
         const { ip: _ip, ...exit } = p.slot;
-        jobs.push({ attempt_id: attemptId, job: { id, spec: JSON.parse(p.spec) }, exit });
+        const spec = JSON.parse(p.spec) as JobSpec;
+        jobs.push({ attempt_id: attemptId, job: { id, spec }, exit, ...(p.exam && { exam_origin: new URL(spec.url).origin }) });
       }
     });
     return jobs;
@@ -178,7 +190,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       | { id: string; job_id: string; worker_id: number; started_at: string; outcome: string | null; exit_name: string | null; exit_ip: string | null }
       | undefined;
     if (!attempt || attempt.worker_id !== worker.id || attempt.outcome !== null) return { applied: false };
-    const job = this.db.prepare('SELECT status, attempt_id, created_at, identity, site, labels, spec FROM jobs WHERE id = ?').get(attempt.job_id) as { status: string; attempt_id: string | null; created_at: string; identity: string | null; site: string | null; labels: string | null; spec: string };
+    const job = this.db.prepare('SELECT status, attempt_id, created_at, identity, site, labels, spec, exam FROM jobs WHERE id = ?').get(attempt.job_id) as { status: string; attempt_id: string | null; created_at: string; identity: string | null; site: string | null; labels: string | null; spec: string; exam: string | null };
     if (job.status !== 'running' || job.attempt_id !== attempt.id) return { applied: false };
     const spec = JSON.parse(job.spec) as JobSpec;
     const jobSite = job.site ?? site(spec.url);
@@ -186,8 +198,10 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     const toQueued = () => this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(attempt.job_id);
 
     // A worker's own failure (browser crash, launch error) is not the job's fault: back to the queue, free, up to MAX_WORKER_ERRORS times.
-    if (msg.outcome === 'worker_error') {
+    // A launch failure also costs the worker its browser labels until it passes the exam again. An exam job's failure is just a failed test.
+    if (msg.outcome === 'worker_error' && !job.exam) {
       const prior = (this.db.prepare("SELECT COUNT(*) AS c FROM attempts WHERE job_id = ? AND outcome = 'worker_error'").get(attempt.job_id) as { c: number }).c;
+      if (msg.error?.startsWith('browser_launch')) this.exam.launchFailed(worker.id);
       if (prior < MAX_WORKER_ERRORS) {
         this.db.tx(() => (finish(), toQueued(), this.exec.mirror(attempt.job_id, 'running', 'queued')));
         this.pacing.release(attempt.exit_ip, jobSite);
@@ -196,9 +210,12 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       }
     }
 
-    // The attempt counts: the exit's slot is free again and the ledger learns what the exit did.
-    this.pacing.release(attempt.exit_ip, jobSite);
-    if (attempt.exit_ip) this.pacing.record(attempt.exit_ip, jobSite, msg.outcome);
+    // The attempt counts: the exit's slot is free again and the ledger learns what the exit did (exam jobs skip both: they are outside pacing).
+    if (!job.exam) {
+      this.pacing.release(attempt.exit_ip, jobSite);
+      if (attempt.exit_ip) this.pacing.record(attempt.exit_ip, jobSite, msg.outcome);
+      this.exam.seen(worker.id, jobSite, msg.outcome);
+    }
 
     // A retry: the outcome is in retry.on, the budget (1 + retry.count attempts) is not spent, and some exit can still take the job
     // (a block means another IP; with none left the job ends now instead of waiting out its deadline).
@@ -230,6 +247,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       return this.exec.finish(attempt.job_id);
     });
     for (const id of [attempt.job_id, ...joined]) this.queues.finished(id);
+    if (job.exam) this.exam.grade(job.exam, attempt.job_id, msg);
     this.flush();
     return { applied: true };
   }

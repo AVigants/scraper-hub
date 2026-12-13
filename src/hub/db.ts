@@ -123,6 +123,22 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
         note TEXT
       );
     `);
+    // Slice 06: labels come from the exam. workers.exam_at = when the last exam was graded (null = never: only exam jobs until then),
+    // exam_token = the exam running now; jobs.exam = the exam token of an exam job.
+    const wcols = (this.prepare('PRAGMA table_info(workers)').all() as { name: string }[]).map((c) => c.name);
+    for (const c of ['exam_at', 'exam_token']) if (!wcols.includes(c)) this.exec(`ALTER TABLE workers ADD COLUMN ${c} TEXT`);
+    if (!wcols.includes('degraded')) this.exec('ALTER TABLE workers ADD COLUMN degraded INTEGER NOT NULL DEFAULT 0');
+    if (!(this.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).some((c) => c.name === 'exam')) this.exec('ALTER TABLE jobs ADD COLUMN exam TEXT');
+    this.exec(`
+      CREATE TABLE IF NOT EXISTS exams (
+        token TEXT PRIMARY KEY,
+        worker_id INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        status TEXT NOT NULL,
+        tests TEXT NOT NULL,
+        started_at TEXT NOT NULL
+      );
+    `);
     this.exec(`
       CREATE INDEX IF NOT EXISTS jobs_batch ON jobs (batch_id, id);
       CREATE INDEX IF NOT EXISTS jobs_lane_status ON jobs (lane, status);

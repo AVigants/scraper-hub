@@ -4,8 +4,8 @@ import { Db } from './db.js';
 
 export const LANES = ['exam', 'priority', 'bulk'] as const;
 
-// Labels a job needs: its engine plus its own `requires` (slice 06 derives the rest: headful, proxy pools).
-export const labelsOf = (spec: Pick<JobSpec, 'engine' | 'requires'>) => [...new Set([spec.engine, ...spec.requires])].sort();
+// Labels a job needs: its engine, `headful` for a browser that is not headless, and its own `requires` (slice 07 adds proxy:<pool>).
+export const labelsOf = (spec: Pick<JobSpec, 'engine' | 'requires' | 'browser'>) => [...new Set([spec.engine, ...(spec.engine === 'browser' && spec.browser?.headless === false ? ['headful'] : []), ...spec.requires])].sort();
 
 // One FIFO per (lane, site, labels): claim looks at each queue's head once, never at the jobs behind it.
 type Q = { ids: string[]; head: number; live: number; labels: string[]; lane: string; key: string; site: string };
@@ -77,11 +77,11 @@ export class Queues implements OnModuleDestroy {
   // many jobs wait); `pick(x, id)` chooses the exit for one job (it may refuse: a retry barred from this worker's IPs; no I/O: it runs for
   // many queues per claim); `commit(id, p, site)` reserves it, for the one job that is taken.
   // shortcut: scans every queue of the lane per pick (O(sites), not O(jobs)); keep a heap by head if sites reach the tens of thousands.
-  take<X, P>(labels: ReadonlySet<string>, n: number, gate: { open: (site: string) => X | undefined; pick: (x: X, id: string) => P | undefined; commit: (id: string, p: P, site: string) => void }): { id: string; p: P }[] {
+  take<X, P>(labels: ReadonlySet<string>, n: number, gate: { open: (site: string) => X | undefined; pick: (x: X, id: string) => P | undefined; commit: (id: string, p: P, site: string) => void }, lanes: readonly string[] = LANES): { id: string; p: P }[] {
     const out: { id: string; p: P }[] = [];
     while (out.length < n) {
       let best: { q: Q; id: string; p: P } | undefined;
-      for (const lane of LANES) {
+      for (const lane of lanes) {
         for (const q of this.lanes.get(lane)!.values()) {
           if (!q.labels.every((l) => labels.has(l))) continue;
           const first = this.peek(q);

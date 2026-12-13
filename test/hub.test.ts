@@ -34,11 +34,11 @@ test('AC-00.2/3 documented defaults come from env only', () => {
     delete process.env.RETENTION_HOURS;
     delete process.env.MAX_PARALLEL;
     delete process.env.BENCH_MS;
-    delete process.env.ONLINE_MS;
+    for (const k of ['ONLINE_MS', 'EXAM_OFF', 'EXAM_EVERY_MS', 'EXAM_RETRY_MS', 'EXAM_DELAY_MS', 'EXAM_CHALLENGE_MS', 'ENROLL_TOKEN']) delete process.env[k];
     delete process.env.SSRF_ALLOW_HOSTS;
-    assert.deepEqual(config(), { port: 3060, bind: '127.0.0.1', dataDir: './data', leaseMs: 60000, claimHoldMs: 25000, priorityCapTotal: 20, retentionHours: 72, maxParallel: 1, benchMs: 3600000, onlineMs: 120000, ssrfAllowHosts: [] });
-    Object.assign(process.env, { PORT: '4001', BIND: '0.0.0.0', DATA_DIR: '/x', LEASE_MS: '2000', CLAIM_HOLD_MS: '3000', PRIORITY_CAP_TOTAL: '7', RETENTION_HOURS: '1.5', MAX_PARALLEL: '5', BENCH_MS: '2500', ONLINE_MS: '9000', SSRF_ALLOW_HOSTS: ' Localhost,127.0.0.1 ' });
-    assert.deepEqual(config(), { port: 4001, bind: '0.0.0.0', dataDir: '/x', leaseMs: 2000, claimHoldMs: 3000, priorityCapTotal: 7, retentionHours: 1.5, maxParallel: 5, benchMs: 2500, onlineMs: 9000, ssrfAllowHosts: ['localhost', '127.0.0.1'] });
+    assert.deepEqual(config(), { port: 3060, bind: '127.0.0.1', dataDir: './data', leaseMs: 60000, claimHoldMs: 25000, priorityCapTotal: 20, retentionHours: 72, maxParallel: 1, benchMs: 3600000, onlineMs: 120000, examOff: false, examEveryMs: 86400000, examRetryMs: 5000, examDelayMs: 1500, examChallengeMs: 4000, enrollToken: '', ssrfAllowHosts: [] });
+    Object.assign(process.env, { PORT: '4001', BIND: '0.0.0.0', DATA_DIR: '/x', LEASE_MS: '2000', CLAIM_HOLD_MS: '3000', PRIORITY_CAP_TOTAL: '7', RETENTION_HOURS: '1.5', MAX_PARALLEL: '5', BENCH_MS: '2500', ONLINE_MS: '9000', EXAM_OFF: '1', EXAM_EVERY_MS: '5000', EXAM_RETRY_MS: '700', EXAM_DELAY_MS: '100', EXAM_CHALLENGE_MS: '900', ENROLL_TOKEN: 'tok', SSRF_ALLOW_HOSTS: ' Localhost,127.0.0.1 ' });
+    assert.deepEqual(config(), { port: 4001, bind: '0.0.0.0', dataDir: '/x', leaseMs: 2000, claimHoldMs: 3000, priorityCapTotal: 7, retentionHours: 1.5, maxParallel: 5, benchMs: 2500, onlineMs: 9000, examOff: true, examEveryMs: 5000, examRetryMs: 700, examDelayMs: 100, examChallengeMs: 900, enrollToken: 'tok', ssrfAllowHosts: ['localhost', '127.0.0.1'] });
   } finally {
     process.env = saved;
   }

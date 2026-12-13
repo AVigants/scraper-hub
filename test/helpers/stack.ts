@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setup, sleep, type Ctx } from './api.js';
 import { alive, allProcs, descendants } from './procs.js';
-import { rmDir, startWorker, tempDir, type Hub, type Worker } from './hub.js';
+import { key, rmDir, startWorker, tempDir, type Hub, type Worker } from './hub.js';
 import { startSite, type Site } from '../fixtures/site.js';
 
 // Hub + worker + fixture sites for browser tests; `cleanup` stops them all (workers with SIGTERM: they must take their browsers with them).
@@ -29,6 +29,17 @@ export function makeStack() {
       workers.push(worker);
       c.dead = () => worker.exited();
       return Object.assign(c, { worker });
+    },
+    // Another worker (own key and TMPDIR) on the same hub; `ctx.dead` then fails a wait when either worker is gone.
+    async worker(c: Ctx, name: string, env: Record<string, string> = {}) {
+      const tmp = tempDir();
+      dirs.push(tmp);
+      tmps.push(tmp);
+      const w = await startWorker(c.hub.url, key(c.hub.dataDir, 'worker', name).key!, { WORKER_NAME: name, SSRF_ALLOW_HOSTS: '127.0.0.1', TMPDIR: tmp, ...env });
+      workers.push(w);
+      const prev = c.dead;
+      c.dead = () => prev?.() ?? w.exited();
+      return w;
     },
     run: async (c: Ctx, spec: object, ms?: number) => {
       const res = await c.submit({ retry: { count: 0 }, pacing: { gap_ms: [0, 0] }, ...spec });

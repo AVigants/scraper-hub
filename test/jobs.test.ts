@@ -110,9 +110,9 @@ test('dispatch v0: oldest first, only engines the worker declares, never more th
   assert.deepEqual((await c.claim(1, [])).jobs, []);
   const first = await c.claim(2, ['http']);
   assert.deepEqual(first.jobs.map((j) => j.job.id), [h1.id, h2.id]);
-  const rest = await c.claim(5, ['http', 'browser']);
+  const rest = await c.claim(5, ['http', 'browser', 'headful']); // a browser job needs `headful` unless it asks for browser.headless
   assert.deepEqual(rest.jobs.map((j) => j.job.id), [browser.id, h3.id]);
-  assert.deepEqual((await c.claim(5, ['http', 'browser'])).jobs, []);
+  assert.deepEqual((await c.claim(5, ['http', 'browser', 'headful'])).jobs, []);
 });
 
 test('AC-01.7 the same result twice → applied:false, job unchanged; a stale attempt after re-dispatch → applied:false', async () => {

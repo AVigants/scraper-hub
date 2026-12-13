@@ -14,10 +14,10 @@ export const tempDir = () => mkdtempSync(join(tmpdir(), 'shub-'));
 export const rmDir = (d: string) => rmSync(d, { recursive: true, force: true });
 
 // Parent PORT/BIND/DATA_DIR never leak in; the hub gets port 0 and its own DATA_DIR unless told otherwise.
-// MAX_PARALLEL / BENCH_MS: tests that are not about pacing or benches run many jobs of one fixture site at once and block it
+// EXAM_OFF: labels are what a worker declares, no exams (slice 06 tests set it back). MAX_PARALLEL / BENCH_MS: tests that are not about pacing or benches run many jobs of one fixture site at once and block it
 // again and again; the ones that are (test/exits.test.ts) set them back (slice 05).
 const childEnv = (dataDir: string, extra: Record<string, string> = {}) => {
-  const env: Record<string, string | undefined> = { ...process.env, MAX_PARALLEL: '100000', BENCH_MS: '1', PORT: '0', DATA_DIR: dataDir, ...extra };
+  const env: Record<string, string | undefined> = { ...process.env, MAX_PARALLEL: '100000', BENCH_MS: '1', EXAM_OFF: '1', PORT: '0', DATA_DIR: dataDir, ...extra };
   delete env.BIND;
   if (extra.BIND) env.BIND = extra.BIND;
   return env;
