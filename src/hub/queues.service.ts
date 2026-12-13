@@ -19,7 +19,7 @@ export class Queues implements OnModuleDestroy {
   private readonly finishers = new Map<string, Set<() => void>>();
 
   constructor(db: Db) {
-    const rows = db.prepare("SELECT id, lane, site, labels, engine, spec FROM jobs WHERE status = 'queued' ORDER BY id").all() as { id: string; lane: string; site: string | null; labels: string | null; engine: string; spec: string }[];
+    const rows = db.prepare("SELECT id, CASE WHEN EXISTS (SELECT 1 FROM jobs f WHERE f.status = 'queued' AND f.lane = 'priority' AND (f.id = jobs.id OR f.joined_to = jobs.id)) THEN 'priority' ELSE 'bulk' END AS lane, site, labels, engine, spec FROM jobs WHERE status = 'queued' AND joined_to IS NULL ORDER BY id").all() as { id: string; lane: string; site: string | null; labels: string | null; engine: string; spec: string }[];
     for (const r of rows) {
       const spec = r.site && r.labels ? undefined : (JSON.parse(r.spec) as JobSpec); // rows from before slice 03
       this.add(r.id, r.lane, r.site ?? siteOf(spec!.url), r.labels ? r.labels.split(',') : labelsOf(spec!));

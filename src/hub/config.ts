@@ -8,5 +8,6 @@ export const config = () => ({
   leaseMs: Number(process.env.LEASE_MS || 60_000),
   claimHoldMs: Number(process.env.CLAIM_HOLD_MS ?? 25_000),
   priorityCapTotal: Number(process.env.PRIORITY_CAP_TOTAL || 20),
+  retentionHours: Number(process.env.RETENTION_HOURS || 72),
   ssrfAllowHosts: parseAllowHosts(), // tests only
 });

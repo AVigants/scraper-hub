@@ -114,7 +114,10 @@ POST /v1/jobs            // one job, or { "jobs": [ ... ] } up to 1000
 
 **Identity** (cache and in-flight dedup) = sha256 of the canonical form of the fields that change the output:
 normalized url, engine, browser, request, wait, script, return, proxy, accept_status. Not retry, pacing,
-priority, deadline, tags, client_ref, max_age_s.
+priority, deadline, tags, client_ref, max_age_s (also not `requires` or `script_timeout_ms`). Built (slice 04): `return`,
+`accept_status` and `browser.block` count as sets (order is ignored); URL normalization = scheme and host lowercase,
+default port and fragment removed, query kept as is. Header-name case and cookie order are not normalized (a missed
+dedup, never a wrong one).
 
 ## Result
 
@@ -180,10 +183,13 @@ All timestamps are ISO 8601 UTC (alpha bug: locale-formatted dates on the wire b
 
 - Per entry: a result is served while its age ≤ the request's `max_age_s` (default 24 h).
 - Hit → the ticket is born `done`, with `cached: true` and `age_s`.
-- Only accepted results are cached. Failures never.
+- Only accepted results are cached. Failures never. Age is measured on the hub's clock (`results.stored_at`), not the worker's.
 - In-flight dedup: an identical job already queued or running → the new ticket joins it, and one execution
   completes them all. A priority ticket joining a queued bulk one moves that execution to the priority lane.
-- `max_age_s: 0` skips the cache read; the fresh result is still stored.
+- Joined tickets: a ticket row has `joined_to` (the execution's leader row); it mirrors the leader's status and gets its result.
+  Cancelling or timing out the leader's own ticket hands the execution to the oldest joined ticket (it queues by its own id,
+  so it loses its place in line); the last ticket out removes the queued execution. Deadlines are per ticket.
+- `max_age_s: 0` skips the cache read; the fresh result is still stored, and a failed refresh never evicts the old one.
 - ⚠️ **Scheduled monitors:** a daily cron that submits a whole list at once finds every entry from yesterday's run
   less than 24 h old (all of them were scraped after the cron time). The whole run is served from cache, every
   other day. Scheduled runs send `max_age_s` below their cadence (Ducky: 0).

@@ -45,11 +45,12 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
 
 ```
 src/contract/   job.ts (JobSpec zod, outcomes), messages.ts (claim / lease / result), site.ts (site(): registrable domain), ssrf.ts (validateUrl, shared by hub and worker),
-                ulid.ts, index.ts (CONTRACT_VERSION + re-exports)
+                identity.ts (identity(): sha256 of the output-changing fields), ulid.ts, index.ts (CONTRACT_VERSION + re-exports)
 src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), db.ts (node:sqlite, WAL, schema in code),
                 clients.service.ts / workers.service.ts (sha256 key stores, keys.ts), auth.ts (global guard, @Public(), @WorkerOnly(),
                 @CurrentClient(), @CurrentWorker()), controllers.ts (jobs + worker routes), jobs.service.ts (submit / get / cancel),
                 queues.service.ts (in-memory queues per (lane, site, labels), rebuilt from SQLite at boot; finish wake-ups),
+                executions.service.ts (cache read, in-flight dedup: joined tickets, promote on cancel / deadline, retention),
                 dispatch.service.ts (claim with long-poll, lease, idempotent result, sweeper: expired leases + deadlines), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
 src/worker/     main.ts (env, start), loop.ts (claim → run → post result with retries, lease renewal), http-engine.ts (fetch, classification)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
@@ -71,6 +72,9 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
   Held claims are dropped when the worker hangs up (`res` close) and answered 503 when the hub stops; the take-or-register step is one tick, so no wake-up is lost.
 - Queues are in memory; every path that makes a job leave `queued` (claim, cancel, deadline) must call `Queues.remove` / `finished`, and every path that
   makes one `queued` (submit, expired lease) `Queues.add` then `queued()`. A batch's ids are ULIDs: paging is by id.
+- Dedup: a ticket with `joined_to` is not in any queue; only the leader row is. Every path that ends or requeues a leader
+  (result, cancel, deadline, expired lease) must update its joined tickets (`Executions.finish` / `promote` / `mirror`). Tests that are
+  not about cache or dedup use a unique URL per job (`?n=`). `RETENTION_HOURS` may be fractional in tests.
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

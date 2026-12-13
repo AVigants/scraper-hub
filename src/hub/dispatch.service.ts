@@ -2,6 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit, ServiceUnavailableException 
 import { type ClaimRequest, type JobSpec, type WorkerResult, site, ulid } from '../contract/index.js';
 import { config } from './config.js';
 import { Db } from './db.js';
+import { Executions } from './executions.service.js';
 import { writeExtras } from './extras.js';
 import { labelsOf, Queues } from './queues.service.js';
 import { type WorkerRow, WorkersService } from './workers.service.js';
@@ -24,6 +25,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     private readonly db: Db,
     private readonly workers: WorkersService,
     private readonly queues: Queues,
+    private readonly exec: Executions,
   ) {
     queues.onQueued(() => this.flush());
   }
@@ -78,6 +80,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         const n = (this.db.prepare('SELECT COUNT(*) AS c FROM attempts WHERE job_id = ?').get(id) as { c: number }).c + 1;
         this.db.prepare('INSERT INTO attempts (id, job_id, n, worker_id, started_at) VALUES (?, ?, ?, ?, ?)').run(attemptId, id, n, w.worker.id, now);
         this.db.prepare("UPDATE jobs SET status = 'running', attempt_id = ?, lease_until = ? WHERE id = ?").run(attemptId, this.leaseUntil(), id);
+        this.exec.mirror(id, 'queued', 'running');
         jobs.push({ attempt_id: attemptId, job: { id, spec: JSON.parse(row.spec) } });
       }
     });
@@ -112,7 +115,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       | { id: string; job_id: string; worker_id: number; started_at: string; outcome: string | null }
       | undefined;
     if (!attempt || attempt.worker_id !== worker.id || attempt.outcome !== null) return { applied: false };
-    const job = this.db.prepare('SELECT status, attempt_id, created_at FROM jobs WHERE id = ?').get(attempt.job_id) as { status: string; attempt_id: string | null; created_at: string };
+    const job = this.db.prepare('SELECT status, attempt_id, created_at, identity FROM jobs WHERE id = ?').get(attempt.job_id) as { status: string; attempt_id: string | null; created_at: string; identity: string | null };
     if (job.status !== 'running' || job.attempt_id !== attempt.id) return { applied: false };
 
     const extras = Object.fromEntries(EXTRA_KEYS.filter((k) => msg[k] !== undefined).map((k) => [k, msg[k]]));
@@ -121,16 +124,17 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     const timings = { ...msg.timings, queue_ms: Date.parse(attempt.started_at) - Date.parse(job.created_at) };
     const ok = msg.outcome === 'ok';
 
-    this.db.tx(() => {
+    const joined = this.db.tx(() => {
       const res = this.db
-        .prepare('INSERT INTO results (attempt_id, outcome, http_status, final_url, scraped_at, data, extras_path, meta) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(attempt.id, msg.outcome, msg.http_status, msg.final_url, msg.scraped_at, JSON.stringify(msg.data ?? null), extrasPath, JSON.stringify({ warnings: msg.warnings, timings, worker: worker.name }));
+        .prepare('INSERT INTO results (attempt_id, outcome, http_status, final_url, scraped_at, data, extras_path, meta, identity, stored_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(attempt.id, msg.outcome, msg.http_status, msg.final_url, msg.scraped_at, JSON.stringify(msg.data ?? null), extrasPath, JSON.stringify({ warnings: msg.warnings, timings, worker: worker.name }), job.identity, now);
       this.db.prepare('UPDATE attempts SET finished_at = ?, outcome = ?, http_status = ?, error = ? WHERE id = ?').run(now, msg.outcome, msg.http_status, msg.error, attempt.id);
       this.db
         .prepare("UPDATE jobs SET status = ?, finished_at = ?, lease_until = NULL, result_id = ?, error_class = ?, error = ? WHERE id = ?")
         .run(ok ? 'done' : 'failed', now, res.lastInsertRowid, ok ? null : msg.outcome, ok ? null : (msg.error ?? msg.outcome), attempt.job_id);
+      return this.exec.finish(attempt.job_id);
     });
-    this.queues.finished(attempt.job_id);
+    for (const id of [attempt.job_id, ...joined]) this.queues.finished(id);
     return { applied: true };
   }
 
@@ -144,22 +148,28 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         for (const j of expired) {
           this.db.prepare("UPDATE attempts SET outcome = 'lost', finished_at = ? WHERE id = ? AND outcome IS NULL").run(now, j.attempt_id);
           this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(j.id);
+          this.exec.mirror(j.id, 'running', 'queued');
         }
         return expired;
       });
       for (const j of back) {
         const spec = JSON.parse(j.spec) as JobSpec;
-        this.queues.add(j.id, j.lane, j.site ?? site(spec.url), j.labels ? j.labels.split(',') : labelsOf(spec));
+        this.queues.add(j.id, this.exec.lane(j.id), j.site ?? site(spec.url), j.labels ? j.labels.split(',') : labelsOf(spec));
       }
       if (back.length) this.queues.queued();
 
+      // A ticket past its deadline fails on its own; joined tickets keep the execution going.
       const overdue = this.db.tx(() => {
         const ids = (this.db.prepare("SELECT id FROM jobs WHERE status = 'queued' AND deadline_at < ? LIMIT 1000").all(now) as { id: string }[]).map((r) => r.id);
         const fail = this.db.prepare("UPDATE jobs SET status = 'failed', finished_at = ?, error_class = 'deadline', error = 'the deadline passed while the job was queued' WHERE id = ? AND status = 'queued'");
-        for (const id of ids) fail.run(now, id);
-        return ids;
+        return ids.map((id) => (fail.run(now, id), { id, move: this.exec.promote(id) }));
       });
-      for (const id of overdue) (this.queues.remove(id), this.queues.finished(id));
+      for (const o of overdue) {
+        this.queues.remove(o.id);
+        this.exec.apply([o.move]);
+        this.queues.finished(o.id);
+      }
+      this.exec.retain();
     } catch (e) {
       if (this.db.isOpen) console.error('sweep failed:', (e as Error).message); // a closing db at shutdown is fine
     }

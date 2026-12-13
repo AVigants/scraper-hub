@@ -1,14 +1,16 @@
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
-import { JobSpec, ULID_RE, site, ulid, validateUrl } from '../contract/index.js';
+import { JobSpec, ULID_RE, identity, site, ulid, validateUrl } from '../contract/index.js';
 import type { ClientRow } from './clients.service.js';
 import { config } from './config.js';
 import { Db } from './db.js';
+import { Executions, type Move } from './executions.service.js';
 import { readExtras } from './extras.js';
 import { labelsOf, Queues } from './queues.service.js';
 
 type JobRow = {
   id: string; client_id: number; spec: string; lane: string; status: string; result_id: number | null; batch_id: string | null;
   error_class: string | null; error: string | null; created_at: string; finished_at: string | null; deadline_at: string;
+  cached: number; joined_to: string | null;
 };
 
 const DEADLINE_S = { bulk: 48 * 3600, priority: 300 };
@@ -27,6 +29,7 @@ export class JobsService {
   constructor(
     private readonly db: Db,
     private readonly queues: Queues,
+    private readonly exec: Executions,
   ) {}
 
   // Schema + SSRF check; errors read "<field>: <reason>" like the validation pipe's.
@@ -44,6 +47,7 @@ export class JobsService {
     return count(' AND client_id = ?', client.id) >= client.priority_cap || count('') >= config().priorityCapTotal;
   }
 
+  // One ticket: served from the cache, joined to an identical execution in flight, or a new execution.
   private insert(client: ClientRow, spec: JobSpec, batchId: string | null) {
     const id = ulid();
     const now = new Date();
@@ -51,18 +55,37 @@ export class JobsService {
     const lane = spec.priority === 'priority' ? 'priority' : 'bulk';
     const labels = labelsOf(spec);
     const s = site(spec.url);
+    const ident = identity(spec);
+    const hit = this.exec.cached(ident, spec.max_age_s);
+    const leader = hit ? undefined : this.exec.leader(ident);
+    const status = hit ? 'done' : (leader?.status ?? 'queued');
+    const iso = now.toISOString();
     this.db
-      .prepare('INSERT INTO jobs (id, client_id, spec, engine, lane, status, deadline_at, created_at, batch_id, site, labels) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, client.id, JSON.stringify(spec), spec.engine, lane, 'queued', deadline.toISOString(), now.toISOString(), batchId, s, labels.join(','));
-    return { id, lane, site: s, labels };
+      .prepare(
+        'INSERT INTO jobs (id, client_id, spec, engine, lane, status, deadline_at, created_at, batch_id, site, labels, identity, joined_to, cached, result_id, finished_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(id, client.id, JSON.stringify(spec), spec.engine, lane, status, deadline.toISOString(), iso, batchId, s, labels.join(','), ident, leader?.id ?? null, hit ? 1 : 0, hit?.id ?? null, hit ? iso : null);
+    return { id, status, lane, site: s, labels, join: leader };
+  }
+
+  // After the transaction: a new execution goes in its queue; a ticket that joined a queued bulk one raises it if it is a priority ticket.
+  private enqueue(j: ReturnType<JobsService['insert']>) {
+    if (j.status === 'done') return;
+    if (!j.join) this.queues.add(j.id, j.lane, j.site, j.labels);
+    else if (j.lane === 'priority' && j.status === 'queued') this.exec.raise(j.join);
+  }
+
+  // A cached answer needs no room in the priority cap; a ticket that joins or starts an execution does.
+  private full(client: ClientRow, spec: JobSpec) {
+    return spec.priority === 'priority' && !this.exec.cached(identity(spec), spec.max_age_s) && this.priorityFull(client);
   }
 
   submit(client: ClientRow, spec: JobSpec) {
-    if (spec.priority === 'priority' && this.priorityFull(client)) throw new HttpException({ error: 'priority_full', retry_after: PRIORITY_RETRY_AFTER_S }, 429);
+    if (this.full(client, spec)) throw new HttpException({ error: 'priority_full', retry_after: PRIORITY_RETRY_AFTER_S }, 429);
     const j = this.insert(client, spec, null);
-    this.queues.add(j.id, j.lane, j.site, j.labels);
+    this.enqueue(j);
     this.queues.queued();
-    return { id: j.id, status: 'queued' };
+    return { id: j.id, status: j.status };
   }
 
   // One batch: invalid items and items over the priority cap are rejected by index, the rest are accepted.
@@ -81,13 +104,13 @@ export class JobsService {
       this.db.prepare('INSERT INTO batches (id, client_id, created_at) VALUES (?, ?, ?)').run(batchId, client.id, new Date().toISOString());
       checked.forEach((c, index) => {
         if (!c.spec) return rejected.push({ index, error: c.error! });
-        if (c.spec.priority === 'priority' && this.priorityFull(client)) return rejected.push({ index, error: 'priority_full' });
+        if (this.full(client, c.spec)) return rejected.push({ index, error: 'priority_full' });
         const j = this.insert(client, c.spec, batchId);
         added.push(j);
-        tickets.push({ index, id: j.id, status: 'queued' });
+        tickets.push({ index, id: j.id, status: j.status });
       });
     });
-    for (const j of added) this.queues.add(j.id, j.lane, j.site, j.labels);
+    for (const j of added) this.enqueue(j);
     if (added.length) this.queues.queued();
     return { batch_id: batchId, tickets, rejected };
   }
@@ -112,7 +135,7 @@ export class JobsService {
     const attempts = (
       this.db
         .prepare('SELECT a.n, a.outcome, a.started_at, a.finished_at, w.name AS worker FROM attempts a LEFT JOIN workers w ON w.id = a.worker_id WHERE a.job_id = ? ORDER BY a.n')
-        .all(j.id) as { n: number; outcome: string | null; started_at: string; finished_at: string | null; worker: string | null }[]
+        .all(j.joined_to ?? j.id) as { n: number; outcome: string | null; started_at: string; finished_at: string | null; worker: string | null }[]
     ).map((a) => ({
       n: a.n,
       worker: a.worker,
@@ -131,11 +154,16 @@ export class JobsService {
       created_at: j.created_at,
       finished_at: j.finished_at,
       deadline_at: j.deadline_at,
-      cached: false,
-      age_s: 0,
+      cached: !!j.cached,
+      age_s: j.cached ? this.age(j) : 0,
       result: j.result_id ? this.result(j.result_id) : null,
       error: j.error_class ? { class: j.error_class, message: j.error } : null,
     };
+  }
+
+  private age(j: JobRow) {
+    const r = this.db.prepare('SELECT stored_at FROM results WHERE id = ?').get(j.result_id) as { stored_at: string } | undefined;
+    return r ? Math.max(0, Math.floor((Date.parse(j.created_at) - Date.parse(r.stored_at)) / 1000)) : 0;
   }
 
   private result(id: number) {
@@ -156,14 +184,26 @@ export class JobsService {
     };
   }
 
+  // Queued tickets → cancelled. A ticket others joined passes its execution on to them; the last one out removes it from the queue.
+  private cancelQueued(ids: string[]) {
+    const now = new Date().toISOString();
+    const moves: (Move | { from: string })[] = [];
+    const cancelled = this.db.tx(() => {
+      const upd = this.db.prepare("UPDATE jobs SET status = 'cancelled', finished_at = ?, error_class = 'cancelled', error = 'cancelled by the client' WHERE id = ? AND status = 'queued'");
+      return ids.filter((id) => {
+        if (!upd.run(now, id).changes) return false;
+        moves.push(this.exec.promote(id) ?? { from: id });
+        return true;
+      });
+    });
+    for (const m of moves) 'to' in m ? this.exec.apply([m]) : this.queues.remove(m.from);
+    for (const id of cancelled) this.queues.finished(id);
+    return cancelled;
+  }
+
   cancel(client: ClientRow, id: string) {
     const j = this.own(client, id);
-    const done = this.db
-      .prepare("UPDATE jobs SET status = 'cancelled', finished_at = ?, error_class = 'cancelled', error = 'cancelled by the client' WHERE id = ? AND status = 'queued'")
-      .run(new Date().toISOString(), j.id);
-    if (!done.changes) throw new ConflictException(`job is ${j.status}; only a queued job can be cancelled`);
-    this.queues.remove(j.id);
-    this.queues.finished(j.id);
+    if (!this.cancelQueued([j.id]).length) throw new ConflictException(`job is ${j.status}; only a queued job can be cancelled`);
     return { id: j.id, status: 'cancelled' };
   }
 
@@ -197,14 +237,8 @@ export class JobsService {
 
   cancelBatch(client: ClientRow, id: string) {
     const b = this.ownBatch(client, id);
-    const ids = this.db.tx(() => {
-      const queued = (this.db.prepare("SELECT id FROM jobs WHERE batch_id = ? AND status = 'queued'").all(b.id) as { id: string }[]).map((r) => r.id);
-      this.db
-        .prepare("UPDATE jobs SET status = 'cancelled', finished_at = ?, error_class = 'cancelled', error = 'cancelled by the client' WHERE batch_id = ? AND status = 'queued'")
-        .run(new Date().toISOString(), b.id);
-      return queued;
-    });
-    for (const jid of ids) (this.queues.remove(jid), this.queues.finished(jid));
+    const queued = (this.db.prepare("SELECT id FROM jobs WHERE batch_id = ? AND status = 'queued'").all(b.id) as { id: string }[]).map((r) => r.id);
+    const ids = this.cancelQueued(queued);
     return { id: b.id, cancelled: ids.length, counts: this.counts(b.id) };
   }
 }

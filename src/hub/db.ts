@@ -82,6 +82,17 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
     // Databases made before slice 03 lack these columns (CREATE TABLE IF NOT EXISTS leaves them alone).
     const cols = (this.prepare('PRAGMA table_info(jobs)').all() as { name: string }[]).map((c) => c.name);
     for (const c of ['batch_id', 'site', 'labels']) if (!cols.includes(c)) this.exec(`ALTER TABLE jobs ADD COLUMN ${c} TEXT`);
+    // Slice 04: identity (cache + dedup), joined_to (the execution a ticket shares), cached.
+    for (const c of ['identity', 'joined_to']) if (!cols.includes(c)) this.exec(`ALTER TABLE jobs ADD COLUMN ${c} TEXT`);
+    if (!cols.includes('cached')) this.exec('ALTER TABLE jobs ADD COLUMN cached INTEGER NOT NULL DEFAULT 0');
+    const rcols = (this.prepare('PRAGMA table_info(results)').all() as { name: string }[]).map((c) => c.name);
+    for (const c of ['identity', 'stored_at']) if (!rcols.includes(c)) this.exec(`ALTER TABLE results ADD COLUMN ${c} TEXT`);
+    this.exec(`
+      CREATE INDEX IF NOT EXISTS jobs_identity ON jobs (identity, status);
+      CREATE INDEX IF NOT EXISTS jobs_joined ON jobs (joined_to);
+      CREATE INDEX IF NOT EXISTS jobs_finished ON jobs (finished_at);
+      CREATE INDEX IF NOT EXISTS results_identity ON results (identity, id);
+    `);
     this.exec(`
       CREATE INDEX IF NOT EXISTS jobs_batch ON jobs (batch_id, id);
       CREATE INDEX IF NOT EXISTS jobs_lane_status ON jobs (lane, status);
