@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { stack, bspec, sleep, until } from './harness.mjs';
 
-test('AC-02.9 SLOTS=4 and 8 jobs: ≤ 4 tabs in flight, all 8 done, one browser process', async (t) => {
+test('AC-02.9 SLOTS=4 and 8 jobs: ≤ 4 tabs in flight, all 8 done, one browser process', { timeout: 31000 }, async (t) => {
   const S = await stack(t, { slots: 4 });
   await S.api.run(bspec(S.u('/static')));
   S.site.track.peak = 0;
@@ -20,7 +20,7 @@ test('AC-02.9 SLOTS=4 and 8 jobs: ≤ 4 tabs in flight, all 8 done, one browser 
   assert.equal(maxBrowsers, 1, 'one browser process');
 });
 
-test('AC-02.10 trickle: 12 jobs, one per 700 ms, 3-4 s pages → in-flight peaks ≥ 3 of 4, all done', async (t) => {
+test('AC-02.10 trickle: 12 jobs, one per 700 ms, 3-4 s pages → in-flight peaks ≥ 3 of 4, all done', { timeout: 55000 }, async (t) => {
   const S = await stack(t, { slots: 4 });
   await S.api.run(bspec(S.u('/static')));
   S.site.track.peak = 0;
@@ -37,7 +37,7 @@ test('AC-02.10 trickle: 12 jobs, one per 700 ms, 3-4 s pages → in-flight peaks
   assert.ok(log.filter((e) => e.active >= 3).length >= 4, 'slots refilled during the trickle: ' + JSON.stringify(log.map((e) => e.active)));
 });
 
-test('AC-02.11 BROWSER_IDLE_MS=3000: browser gone after 3 s idle, relaunched for the next job', async (t) => {
+test('AC-02.11 BROWSER_IDLE_MS=3000: browser gone after 3 s idle, relaunched for the next job', { timeout: 21000 }, async (t) => {
   const S = await stack(t, { workerEnv: { BROWSER_IDLE_MS: '3000' } });
   let j = await S.api.run(bspec(S.u('/static')));
   assert.equal(j.result.outcome, 'ok');
@@ -55,7 +55,7 @@ test('AC-02.11 BROWSER_IDLE_MS=3000: browser gone after 3 s idle, relaunched for
   assert.notEqual(second[0].pid, first[0].pid);
 });
 
-test('AC-02.11 keep-alive really expires after a busy stretch (idle timer re-armed by each job)', async (t) => {
+test('AC-02.11 keep-alive really expires after a busy stretch (idle timer re-armed by each job)', { timeout: 38000 }, async (t) => {
   const S = await stack(t, { slots: 2, workerEnv: { BROWSER_IDLE_MS: '3000' } });
   for (let i = 0; i < 4; i++) { await S.api.run(bspec(S.u('/page?ms=800&i=' + i))); await sleep(1000); }
   assert.equal(S.worker.browsers().length, 1, 'still alive within 3 s of the last job (idle gap 1 s)');

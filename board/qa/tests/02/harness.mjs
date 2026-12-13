@@ -17,7 +17,8 @@ const closers = [];
 
 export const tmp = () => dirs[dirs.push(mkdtempSync(join(tmpdir(), 'qa02-'))) - 1];
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-export const alive = (pid) => { try { process.kill(pid, 0); return !isZombie(pid); } catch { return false; } };
+// alive = not gone, not a zombie, and still has a command line (a killed process being torn down keeps state D with an empty cmdline until its memory is released)
+export const alive = (pid) => { try { process.kill(pid, 0); if (isZombie(pid)) return false; return readFileSync(`/proc/${pid}/cmdline`, 'utf8').length > 0; } catch { return false; } };
 
 // ---- /proc helpers
 function stat(pid) {
@@ -107,12 +108,18 @@ export function startWorker({ hubUrl, key, name = 'w', slots = 1, allow = '127.0
   let out = '';
   child.stdout.on('data', (d) => (out += d)); child.stderr.on('data', (d) => (out += d));
   const w = { child, pid: child.pid, tdir, out: () => out, browsers: () => browserMains(tdir), tree: () => chromiumTree(tdir), xvfb: () => xvfbOf(child.pid) };
-  w.term = async (ms = 20000) => { child.kill('SIGTERM'); await Promise.race([exited(child), sleep(ms)]); };
-  w.stop = async () => { if (child.exitCode === null && child.signalCode === null) await w.term(); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await exited(child); };
+  w.stopping = false;
+  w.dead = () => deadOf(`worker ${name} (pid ${child.pid}): ${out.slice(-300).replace(/\s+/g, ' ')}`, child, () => w.stopping);
+  w.term = async (ms = 20000) => { w.stopping = true; child.kill('SIGTERM'); await Promise.race([exited(child), sleep(ms)]); };
+  w.stop = async () => { w.stopping = true; if (child.exitCode === null && child.signalCode === null) await w.term(); if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); await exited(child); };
   return w;
 }
 
-export function api(url, key) {
+// A process we started that died on its own: returns what to say, or null. A stopping worker (term/stop called) is not "dead".
+export const deadOf = (label, child, stopping = () => false) =>
+  child.exitCode === null && child.signalCode === null ? null : stopping() ? null : `${label} exited (code ${child.exitCode}, signal ${child.signalCode})`;
+
+export function api(url, key, dead = () => null) {
   const call = async (method, path, body) => {
     const r = await fetch(url + path, { method, headers: { authorization: `Bearer ${key}`, ...(body !== undefined ? { 'content-type': 'application/json' } : {}) }, body: body === undefined ? undefined : JSON.stringify(body) });
     const text = await r.text();
@@ -125,7 +132,11 @@ export function api(url, key) {
     get: (id) => call('GET', `/v1/jobs/${id}`),
     async until(id, statuses = ['done', 'failed', 'cancelled'], ms = 60000) {
       const end = Date.now() + ms; let last;
-      while (Date.now() < end) { last = (await a.get(id)).json; if (last && statuses.includes(last.status)) return last; await sleep(50); }
+      while (Date.now() < end) {
+        const d = dead(); // fail at once when the worker or hub the job depends on has died
+        if (d) throw new Error(`job ${id}: ${d}; last view ${JSON.stringify(last)?.slice(0, 200)}`);
+        last = (await a.get(id)).json; if (last && statuses.includes(last.status)) return last; await sleep(50);
+      }
       throw new Error(`job ${id} not in ${statuses} after ${ms} ms: ${JSON.stringify(last)}`);
     },
     // submit and wait for the end; returns the job view
@@ -219,7 +230,9 @@ export async function stack(t, { hubEnv = {}, slots = 1, worker = true, workerEn
   const hub = await startHub({ env: { SSRF_ALLOW_HOSTS: allow, ...hubEnv } });
   const key = mkKey(hub, 'client', 'a');
   const wkey = mkKey(hub, 'worker', 'w1');
-  const s = { site, hub, api: api(hub.url, key), wkey, workers: [], u: (p) => uniq(site.url + p) };
+  const s = { site, hub, wkey, workers: [], u: (p) => uniq(site.url + p) };
+  s.dead = () => deadOf('hub', hub.child) ?? s.workers.map((w) => w.dead()).find(Boolean) ?? null;
+  s.api = api(hub.url, key, s.dead);
   s.startWorker = (o = {}) => { const w = startWorker({ hubUrl: hub.url, key: wkey, slots, allow, env: workerEnv, ...o }); s.workers.push(w); return w; };
   if (worker) s.worker = s.startWorker();
   t.after(async () => {

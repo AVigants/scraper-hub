@@ -10,7 +10,7 @@ after(async () => { for (const f of fns) await f(); });
 const run = (extra, path) => S.api.run(bspec(S.u(path), extra));
 const echoed = (html) => JSON.parse(html.match(/<pre[^>]*>(.*?)<\/pre>/s)[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
 
-test('AC-02.1 JS-rendered marker only with engine browser', async () => {
+test('AC-02.1 JS-rendered marker only with engine browser', { timeout: 5000 }, async () => {
   const b = await run({}, '/js');
   assert.equal(b.result.outcome, 'ok');
   assert.ok(b.result.html.includes(JSMARK), 'browser html has the rendered marker');
@@ -19,7 +19,7 @@ test('AC-02.1 JS-rendered marker only with engine browser', async () => {
   assert.ok(!h.result.html.includes(JSMARK), 'http html must not have it');
 });
 
-test('AC-02.2 script → data; async 500 ms; throw → script_error (no retry); function / node → script_error; timeout', async () => {
+test('AC-02.2 script → data; async 500 ms; throw → script_error (no retry); function / node → script_error; timeout', { timeout: 15000 }, async () => {
   let j = await run({ script: '({a: 1, b: [1,2], c: "x"})' }, '/static');
   assert.equal(j.result.outcome, 'ok');
   assert.deepEqual(j.result.data, { a: 1, b: [1, 2], c: 'x' });
@@ -48,7 +48,7 @@ test('AC-02.2 script → data; async 500 ms; throw → script_error (no retry); 
   assert.equal(j.result.data, 7, 'worker fine afterwards');
 });
 
-test('AC-02.3 wait.selector found on the 3 s page before the script; never-appearing → timeout', async () => {
+test('AC-02.3 wait.selector found on the 3 s page before the script; never-appearing → timeout', { timeout: 16000 }, async () => {
   const t0 = Date.now();
   let j = await run({ wait: { selector: '#late' }, script: 'document.querySelector("#late").textContent' }, '/late');
   assert.equal(j.result.outcome, 'ok');
@@ -61,7 +61,7 @@ test('AC-02.3 wait.selector found on the 3 s page before the script; never-appea
   assert.ok(dt >= 1400 && dt < 6000, 'timeout after selector_timeout_ms, got ' + dt);
 });
 
-test('AC-02.4 UA, headers, cookies, locale, timezone reach the page', async () => {
+test('AC-02.4 UA, headers, cookies, locale, timezone reach the page', { timeout: 3000 }, async () => {
   const j = await run({
     return: ['html'],
     browser: { user_agent: 'QA-UA/9.9 (test)', locale: 'de-DE', timezone: 'Europe/Berlin' },
@@ -83,7 +83,7 @@ test('AC-02.4 UA, headers, cookies, locale, timezone reach the page', async () =
   assert.match(echoed(j2.result.html)['accept-language'], /^fr-FR/, 'an explicit header beats locale');
 });
 
-test('AC-02.4 geolocation and mobile device', async () => {
+test('AC-02.4 geolocation and mobile device', { timeout: 4000 }, async () => {
   let j = await run({
     browser: { geolocation: { latitude: 52.52, longitude: 13.405, accuracy: 10 } },
     script: 'new Promise(r => navigator.geolocation.getCurrentPosition(p => r({lat: p.coords.latitude, lng: p.coords.longitude}), e => r({err: e.message})))',
@@ -97,7 +97,7 @@ test('AC-02.4 geolocation and mobile device', async () => {
   assert.equal(j.result.data.touch, 0);
 });
 
-test('AC-02.5 block image: the fixture never gets the image request, and does without block', async () => {
+test('AC-02.5 block image: the fixture never gets the image request, and does without block', { timeout: 5000 }, async () => {
   let id = 'blk' + Date.now();
   let j = await run({ browser: { block: ['image'] } }, '/img-page?id=' + id);
   assert.equal(j.result.outcome, 'ok');
@@ -109,7 +109,7 @@ test('AC-02.5 block image: the fixture never gets the image request, and does wi
   assert.equal(S.site.hits('/img.png?id=' + id), 1, 'not blocked');
 });
 
-test('AC-02.7 JS redirect on DOMContentLoaded → target page, final_url = target', async () => {
+test('AC-02.7 JS redirect on DOMContentLoaded → target page, final_url = target', { timeout: 2000 }, async () => {
   for (const p of ['/jsredirect', '/jsredirect-late']) {
     const j = await run({ return: ['html'] }, p);
     assert.equal(j.result.outcome, 'ok', p);
@@ -118,7 +118,7 @@ test('AC-02.7 JS redirect on DOMContentLoaded → target page, final_url = targe
   }
 });
 
-test('AC-02.13 navigator.webdriver false; launch args', async () => {
+test('AC-02.13 navigator.webdriver false; launch args', { timeout: 7000 }, async () => {
   const j = await run({ script: 'navigator.webdriver' }, '/static');
   assert.strictEqual(j.result.data, false);
   const mains = S.worker.browsers();
@@ -131,7 +131,7 @@ test('AC-02.13 navigator.webdriver false; launch args', async () => {
   for (const p of S.worker.browsers()) { assert.match(p.cmd, /AutomationControlled/); assert.doesNotMatch(p.cmd, /--no-sandbox/); }
 });
 
-test('AC-02.14 extras only when requested', async () => {
+test('AC-02.14 extras only when requested', { timeout: 8000 }, async () => {
   const keys = (r) => ['html', 'headers', 'cookies', 'console'].filter((k) => k in r);
   let j = await run({}, '/console');
   assert.deepEqual(keys(j.result), ['html'], 'default = html only');
@@ -152,7 +152,7 @@ test('AC-02.14 extras only when requested', async () => {
   assert.deepEqual(keys(j.result), ['html', 'headers', 'cookies', 'console']);
 });
 
-test('AC-02.2 more non-JSON / bad scripts → script_error; null and nested JSON are fine', async () => {
+test('AC-02.2 more non-JSON / bad scripts → script_error; null and nested JSON are fine', { timeout: 11000 }, async () => {
   for (const [name, script] of [['undefined', 'undefined'], ['circular', '(() => { const a = {}; a.a = a; return a })()'], ['syntax error', 'foo bar baz('], ['symbol', 'Symbol("x")'], ['NaN', 'NaN'], ['rejected promise', 'Promise.reject(new Error("rej-msg"))']]) {
     const j = await run({ script }, '/static');
     assert.equal(j.result.outcome, 'script_error', name + ': ' + JSON.stringify(j.result));
@@ -168,13 +168,13 @@ test('AC-02.2 more non-JSON / bad scripts → script_error; null and nested JSON
   assert.ok(j.result.html.includes('STATIC-OK'), 'extras still returned with script_error');
 });
 
-test('AC-02.4 cookies a job brings do not leak into the next job on the same browser', async () => {
+test('AC-02.4 cookies a job brings do not leak into the next job on the same browser', { timeout: 3000 }, async () => {
   await run({ request: { cookies: [{ name: 'leak', value: 'yes' }] }, return: ['html'] }, '/echo');
   const j = await run({ return: ['html'] }, '/echo');
   assert.doesNotMatch(echoed(j.result.html).cookie ?? '', /leak=yes/);
 });
 
-test('page JS error and a 404 / 500 page: outcomes follow classification, worker stays up', async () => {
+test('page JS error and a 404 / 500 page: outcomes follow classification, worker stays up', { timeout: 5000 }, async () => {
   let j = await run({ script: '"still-runs"' }, '/pagethrows');
   assert.equal(j.result.outcome, 'ok');
   assert.equal(j.result.data, 'still-runs');
