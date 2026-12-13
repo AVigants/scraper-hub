@@ -136,6 +136,7 @@ function profilePids(profile: string): number[] {
   return [...found];
 }
 
+// shortcut: crashpad handlers (--database outside the profile) outlive a SIGTERM during launch by ~11 s and exit on their own; slice 07 moves the crash dir into the profile or disables the crash reporter
 // SIGKILL the whole tree and wait until it is gone (a bounded wait: SIGKILL cannot be refused, but reaping takes a moment under load).
 async function killProfile(profile: string) {
   for (let i = 0; i < KILL_TRIES; i++) {
