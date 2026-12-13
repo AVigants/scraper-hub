@@ -245,6 +245,8 @@ test('AC-03.7 ?wait: 1 s job â†’ 200 with result after ~1 s; 20 s job ?wait=2 â†
     const g4 = await C.call('GET', `/v1/jobs/${b.json.id}?wait=0`);
     assert.equal(g4.status, 202);
     assert.ok(Date.now() - t0 < 300);
+    // AC-06.5: jobs no online worker can run fail at submit; a worker that holds `nope` and is busy (free 0) keeps this one queued
+    await api(hub.url, mkKey(hub, 'worker', 'holder')).call('POST', '/v1/worker/claim', { free: 0, labels: ['http', 'nope'], version: 'qa', hold_ms: 0 });
     // cancel while waiting releases the waiter
     const q = await C.submit(spec(uniq(site.url + '/static'), { requires: ['nope'] }));
     const waiting = C.call('GET', `/v1/jobs/${q.json.id}?wait=20`);
