@@ -1,11 +1,12 @@
 // AC-02.1 .2 .3 .4 .5 .7 .13 .14: one hub + one headless worker (2 slots), black-box over HTTP.
 // `script` is an expression evaluated in the page (blueprint job spec), a promise is awaited.
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { stack, bspec, hspec, JSMARK, sleep } from './harness.mjs';
 
-let S;
-test('setup', async (t) => { S = await stack(t, { slots: 2 }); });
+const fns = [];
+const S = await stack({ after: (fn) => fns.push(fn) }, { slots: 2 });
+after(async () => { for (const f of fns) await f(); });
 const run = (extra, path) => S.api.run(bspec(S.u(path), extra));
 const echoed = (html) => JSON.parse(html.match(/<pre[^>]*>(.*?)<\/pre>/s)[1].replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
 
@@ -149,4 +150,40 @@ test('AC-02.14 extras only when requested', async () => {
   assert.ok(txt.includes('hello-log') && txt.includes('hello-warn') && txt.includes('hello-error'), txt);
   j = await run({ return: ['html', 'headers', 'cookies', 'console'] }, '/console');
   assert.deepEqual(keys(j.result), ['html', 'headers', 'cookies', 'console']);
+});
+
+test('AC-02.2 more non-JSON / bad scripts → script_error; null and nested JSON are fine', async () => {
+  for (const [name, script] of [['undefined', 'undefined'], ['circular', '(() => { const a = {}; a.a = a; return a })()'], ['syntax error', 'foo bar baz('], ['symbol', 'Symbol("x")'], ['NaN', 'NaN'], ['rejected promise', 'Promise.reject(new Error("rej-msg"))']]) {
+    const j = await run({ script }, '/static');
+    assert.equal(j.result.outcome, 'script_error', name + ': ' + JSON.stringify(j.result));
+    assert.equal(j.attempts.length, 1, name + ' not retried');
+  }
+  let j = await run({ script: 'null' }, '/static');
+  assert.equal(j.result.outcome, 'ok');
+  assert.equal(j.result.data, null);
+  j = await run({ script: '({deep: {a: [1, {b: "c"}], n: null}})' }, '/static');
+  assert.deepEqual(j.result.data, { deep: { a: [1, { b: 'c' }], n: null } });
+  j = await run({ script: '(() => { throw new Error("after-script-throw") })()', return: ['html'] }, '/static');
+  assert.equal(j.result.outcome, 'script_error');
+  assert.ok(j.result.html.includes('STATIC-OK'), 'extras still returned with script_error');
+});
+
+test('AC-02.4 cookies a job brings do not leak into the next job on the same browser', async () => {
+  await run({ request: { cookies: [{ name: 'leak', value: 'yes' }] }, return: ['html'] }, '/echo');
+  const j = await run({ return: ['html'] }, '/echo');
+  assert.doesNotMatch(echoed(j.result.html).cookie ?? '', /leak=yes/);
+});
+
+test('page JS error and a 404 / 500 page: outcomes follow classification, worker stays up', async () => {
+  let j = await run({ script: '"still-runs"' }, '/pagethrows');
+  assert.equal(j.result.outcome, 'ok');
+  assert.equal(j.result.data, 'still-runs');
+  j = await run({ return: ['html'] }, '/status?s=404');
+  assert.equal(j.result.outcome, 'http_4xx');
+  assert.equal(j.result.http_status, 404);
+  j = await run({ return: ['html'] }, '/status?s=500');
+  assert.equal(j.result.outcome, 'http_5xx');
+  j = await run({ accept_status: [404], script: '"ran-on-404"' }, '/status?s=404');
+  assert.equal(j.result.outcome, 'ok');
+  assert.equal(j.result.data, 'ran-on-404');
 });
