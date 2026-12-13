@@ -31,7 +31,8 @@ the lead asks Arthur.
 ## Lead playbook
 
 Start (Arthur): `tmux new -s shub -c ~/Documents/code/scraperhub_v_1`, then `claude` on Opus 5.5 at medium effort
-in auto mode, then "run the board". For long unattended runs start it as
+in auto mode, then "run the board". The first launch in this folder shows the trust dialog: accept it,
+or the project's allow-list in `.claude/settings.json` is ignored and every npm/git call prompts. For long unattended runs start it as
 `systemd-inhibit --what=idle:sleep:handle-lid-switch claude` so the laptop doesn't sleep.
 
 1. Read `STATUS.md`. Start the next slice(s) whose dependencies are merged. At most 2 devs and 1 QA at once
