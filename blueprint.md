@@ -243,6 +243,20 @@ safe. Result bodies are gzip-encoded.
   puppeteer-real-browser solves it; only 5 s on that exit + site after one went unsolved) → one retry on
   "execution context destroyed" (client-side redirects) → wait.selector (polled) → script with its timeout →
   extras → classify → release the tab with a 3 s bound → POST the result.
+- Built in slice 02 (browser engine, direct exit): decisions that sharpen the list above.
+  - The worker runs one Xvfb of its own (`-displayfd`, a free display; not one per launch, not the desktop's `DISPLAY`) and strips
+    `WAYLAND_DISPLAY` and passes `--ozone-platform=x11` to headful Chromium: Fedora's chromium wrapper goes native Wayland as soon as
+    `WAYLAND_DISPLAY` is set, which would put the window on the desktop. Chromium and Xvfb are killed by PID / profile dir when a
+    browser closes and when the worker gets SIGTERM; a launch in flight is awaited first.
+  - Classification comes right after the challenge step: a page that is `blocked` / `http_4xx` / `http_5xx` skips `wait.selector` and
+    `script` (a selector that never appears on a block page would otherwise mask the block as a `timeout`). Extras are still returned.
+  - `device: "mobile"` = a 390×844 touch viewport with `isMobile: false` (`isMobile: true` lays pages without `<meta viewport>` out at 980 px).
+  - The script runs through CDP `Runtime.evaluate` (no `eval`, so a page's CSP cannot stop it); a function, a DOM node, `undefined` or
+    a circular value → `script_error`. `console` uses its own CDP session with `Runtime.enable`, only for jobs that ask for it
+    (rebrowser never enables the runtime domain: it is a bot signal).
+  - Cookies a job brings are deleted from the shared jar after the job; cookies the site sets stay (per-UA contexts: slice 07).
+  - `worker_error` is re-queued by the hub without a new attempt budget, up to 3 times per job; the 4th ends `failed`.
+  - Worker knobs: `CHROME_PATH`, `BROWSER_IDLE_MS` (300000), `CHALLENGE_BUDGET_MS` (30000), `PROTOCOL_TIMEOUT_MS` (30000).
 - `http` engine: native fetch through the exit (serp-api's SOCKS5 undici dispatcher), same headers, cookies, UA and classification.
   Redirects are followed by hand (max 10) with the SSRF re-check on every hop, so a redirect into private space ends `refused`; a cross-origin hop drops `cookie` and `authorization`.
 
@@ -339,7 +353,7 @@ queues, pacing state, in-flight counts, held claims; running jobs whose lease ex
 src/contract/   zod: job, result, worker messages; identity(); site()
 src/hub/        main.ts, app.ts, db.ts, jobs/, dispatch/ (claim, lanes, pacing, ledger),
                 workers/ (enroll, exam, fixtures), cache/, hosts/, bq/, mcp/
-src/worker/     main.ts, loop.ts, browsers.ts, run-job.ts, http-engine.ts, exits.ts   (the SSRF guard lives in src/contract/ssrf.ts, shared)
+src/worker/     main.ts, loop.ts, browsers.ts, browser-engine.ts, http-engine.ts, exits.ts   (the SSRF guard lives in src/contract/ssrf.ts, shared)
 test/           unit, e2e (hub + real worker vs a local fixture site), chaos, soak
 docker/         worker image + run.sh (ported from the alpha)
 ```

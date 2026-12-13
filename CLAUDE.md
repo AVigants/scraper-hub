@@ -35,7 +35,7 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
   and hand-started hubs/workers. Details: board/README.md "Machine resources".
 - `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`, then `dist/test/bench/*.bench.js` alone: timing benchmarks are `test/bench/*.bench.ts` (not `.test.`, so the parallel glob skips them) so no other file's load skews them).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
-  `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`).
+  `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`; needs Chromium and Xvfb).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
 - Hub: `GET /v1/health` (open), `GET /v1/whoami`, client routes `POST /v1/jobs[?wait=s]` (one job or `{ jobs: [...] }` ≤ 1000), `GET /v1/jobs/:id[?wait=s]`,
   `DELETE /v1/jobs/:id`, `GET` / `DELETE /v1/batches/:id` (Bearer client key),
@@ -52,9 +52,11 @@ src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), 
                 queues.service.ts (in-memory queues per (lane, site, labels), rebuilt from SQLite at boot; finish wake-ups),
                 executions.service.ts (cache read, in-flight dedup: joined tickets, promote on cancel / deadline, retention),
                 dispatch.service.ts (claim with long-poll, lease, idempotent result, sweeper: expired leases + deadlines), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
-src/worker/     main.ts (env, start), loop.ts (claim → run → post result with retries, lease renewal), http-engine.ts (fetch, classification)
+src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim → run → post result with retries, lease renewal), http-engine.ts (fetch, classification),
+                browsers.ts (puppeteer-real-browser pool by (exit, headless), own Xvfb, idle close, kill by PID), browser-engine.ts (the browser job pipeline)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
-                helpers/api.ts (hub + keys + request helpers), helpers/proxy.ts (502 fault proxy), fixtures/site.ts (local fixture site),
+                helpers/api.ts (hub + keys + request helpers), helpers/proxy.ts (502 fault proxy), helpers/stack.ts (hub + worker + sites; checks no Chromium / Xvfb is left),
+                helpers/procs.ts (/proc: a worker's browsers, Xvfb, display), fixtures/site.ts (local fixture site, incl. JS / challenge / hang pages),
                 bench/ (timing benchmarks, run alone after the rest), qa/ (QA's regression .test.mjs, run by npm test)
 ```
 
@@ -75,6 +77,10 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
 - Dedup: a ticket with `joined_to` is not in any queue; only the leader row is. Every path that ends or requeues a leader
   (result, cancel, deadline, expired lease) must update its joined tickets (`Executions.finish` / `promote` / `mirror`). Tests that are
   not about cache or dedup use a unique URL per job (`?n=`). `RETENTION_HOURS` may be fractional in tests.
+- Browser worker: never rely on `DISPLAY` / `WAYLAND_DISPLAY` (the worker starts its own Xvfb and strips Wayland from Chromium's env); a test
+  that SIGKILLs a worker leaves its Chromium + Xvfb behind: stop workers with SIGTERM. `/proc/<chromium>/environ` is unreadable (Chromium
+  rewrites it); find Chromium by `--user-data-dir=` (profiles live in the worker's `TMPDIR`).
+- rebrowser-puppeteer never calls `Runtime.enable`: `page.on('console' | 'pageerror')` is silent, use a CDP session.
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

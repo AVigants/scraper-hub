@@ -1,0 +1,206 @@
+//========== IMPORTS ==========
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { inspect } from 'node:util';
+// shortcut: types come from prb's own dependency (rebrowser-puppeteer-core), not a direct one; add it to package.json if prb stops pulling it in
+import type { Browser, Page } from 'rebrowser-puppeteer-core';
+
+//========== VARIABLES ==========
+export type { Page };
+const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/chromium-browser';
+const BROWSER_IDLE_MS = Number(process.env.BROWSER_IDLE_MS) || 300_000;
+// a hung CDP call (renderer stuck mid-job) otherwise blocks for puppeteer's 180 s default
+const PROTOCOL_TIMEOUT_MS = Number(process.env.PROTOCOL_TIMEOUT_MS) || 30_000;
+const CLOSE_BOUND_MS = 5000;
+const RELEASE_BOUND_MS = 3000;
+
+// chrome-launcher's default flags minus --disable-component-update (prb removes it too: component updates are part of
+// looking like a real browser). prb's own list hardcodes --no-sandbox (a yellow infobar = a free bot signal), so we
+// launch with ignoreAllFlags and supply everything ourselves, AutomationControlled included.
+const DISABLED_FEATURES = ['Translate', 'OptimizationHints', 'MediaRouter', 'DialMediaRouteProvider', 'CalculateNativeWinOcclusion', 'InterestFeedContentSuggestions', 'CertificateTransparencyComponentUpdater', 'AutofillServerCommunication', 'PrivacySandboxSettings4', 'RenderDocument', 'AutomationControlled'];
+const CHROME_FLAGS = [
+  `--disable-features=${DISABLED_FEATURES.join(',')}`,
+  // Chromium 157 sets navigator.webdriver = true without this one; the feature flag above no longer hides it
+  '--disable-blink-features=AutomationControlled',
+  '--disable-extensions', '--disable-component-extensions-with-background-pages', '--disable-background-networking',
+  '--disable-client-side-phishing-detection', '--disable-sync', '--metrics-recording-only', '--disable-default-apps',
+  '--mute-audio', '--no-default-browser-check', '--no-first-run', '--disable-backgrounding-occluded-windows',
+  '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-ipc-flooding-protection',
+  '--password-store=basic', '--use-mock-keychain', '--force-fieldtrials=*BackgroundTracing/default/', '--disable-hang-monitor',
+  '--disable-prompt-on-repost', '--disable-domain-reliability', '--propagate-iph-for-testing',
+  // a desktop-sized window; mobile jobs emulate their viewport per tab
+  '--window-size=1366,1000',
+];
+
+type Launched = { browser: Browser; profile: string };
+type Entry = { key: string; launching: Promise<Launched>; launched?: Launched; open: number; timer?: NodeJS.Timeout };
+export type Tab = { page: Page; entry: Entry };
+
+// shortcut: a worker that is SIGKILLed (not SIGTERMed) leaves its Chromium and Xvfb behind; a process supervisor or container removes them
+const POOL = new Map<string, Entry>(); // `${exit}|${headless}` → browser
+let closing = false;
+let XVFB: ChildProcess | null = null;
+let XVFB_DISPLAY: Promise<string> | null = null;
+
+// ☠️ prb's `browser.on('targetcreated', async …)` has no catch: a tab that closes while it is being set up
+// ("Target closed", "Requesting main frame too early!") is an unhandled rejection that would kill the worker.
+// Swallow only rejections raised inside prb; anything else still crashes.
+process.on('unhandledRejection', (err) => {
+  if (/puppeteer-real-browser/.test(inspect(err))) return console.log(`[prb] ignored stray tab error: ${(err as Error).message?.slice(0, 100)}`);
+  throw err;
+});
+
+//========== HELPER FUNCTIONS ==========
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const bounded = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() => {}), sleep(ms)]);
+
+// One shared Xvfb per worker process, on a display Xvfb picks itself (-displayfd): prb starts one per launch and
+// only stops it on a clean disconnect, so crashes leaked them. Never the desktop's DISPLAY.
+function xvfbDisplay(): Promise<string> {
+  XVFB_DISPLAY ??= new Promise((resolve, reject) => {
+    const child = spawn('Xvfb', ['-displayfd', '3', '-screen', '0', '1920x1080x24', '-ac', '-nolisten', 'tcp'], { stdio: ['ignore', 'ignore', 'ignore', 'pipe'] });
+    XVFB = child;
+    child.stdio[3]!.once('data', (d) => resolve(':' + String(d).trim()));
+    child.once('error', reject);
+    child.once('exit', () => {
+      XVFB = XVFB_DISPLAY = null; // died: the next headful launch starts a new one
+      reject(new Error('Xvfb exited'));
+    });
+  });
+  return XVFB_DISPLAY;
+}
+
+// A fresh Chromium profile is a first run, and Fedora's build answers it with a modal "Additional Terms of Service"
+// dialog that blocks the launch. The sentinel + eula_accepted make IsChromeFirstRun() false before Chromium starts.
+function seedProfile() {
+  const dir = mkdtempSync(join(tmpdir(), 'shub-profile-'));
+  writeFileSync(join(dir, 'First Run'), '');
+  writeFileSync(join(dir, 'Local State'), JSON.stringify({ eula_accepted: true }));
+  mkdirSync(join(dir, 'Default'), { recursive: true });
+  writeFileSync(join(dir, 'Default', 'Preferences'), JSON.stringify({ profile: { exit_type: 'Normal', exited_cleanly: true } }));
+  return dir;
+}
+
+// prb connects (no browser.process()), so find Chromium by its profile dir: the main process and every helper carry it.
+function profilePids(profile: string): number[] {
+  const pids: number[] = [];
+  for (const name of readdirSync('/proc')) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes(`--user-data-dir=${profile}`)) pids.push(Number(name));
+    } catch {} // gone already
+  }
+  return pids;
+}
+
+function killProfile(profile: string) {
+  for (const pid of profilePids(profile)) try { process.kill(pid, 'SIGKILL'); } catch {}
+  rmSync(profile, { recursive: true, force: true });
+}
+
+async function launch(entry: Entry, headless: boolean): Promise<Launched> {
+  const display = headless ? null : await xvfbDisplay();
+  const profile = seedProfile();
+  try {
+    const { connect } = createRequire(import.meta.url)('puppeteer-real-browser') as { connect: (o: object) => Promise<{ browser: Browser }> };
+    const { browser } = await connect({
+      ignoreAllFlags: true,
+      disableXvfb: true,
+      turnstile: true,
+      args: [...CHROME_FLAGS, ...(headless ? ['--headless=new'] : ['--ozone-platform=x11'])],
+      customConfig: {
+        chromePath: CHROME_PATH,
+        userDataDir: profile,
+        handleSIGINT: false,
+        envVars: display ? { ...process.env, DISPLAY: display, WAYLAND_DISPLAY: undefined, XDG_SESSION_TYPE: 'x11' } : process.env, // Fedora's wrapper goes native Wayland when WAYLAND_DISPLAY is set: that would open on the desktop
+      },
+      connectOption: { defaultViewport: null, protocolTimeout: PROTOCOL_TIMEOUT_MS },
+    });
+    browser.on('disconnected', () => {
+      if (POOL.get(entry.key) === entry) POOL.delete(entry.key);
+      clearTimeout(entry.timer);
+      killProfile(profile);
+    });
+    return { browser, profile };
+  } catch (e) {
+    killProfile(profile); // a launch that died half-way may have left Chromium running
+    throw e;
+  }
+}
+
+// Graceful close, then SIGKILL whatever is left (Chromium kept running after close() returned, and the caller's exit orphaned it).
+async function shut(entry: Entry) {
+  POOL.delete(entry.key);
+  clearTimeout(entry.timer);
+  const launched = await entry.launching.catch(() => null); // never close mid-launch: that orphaned Chromium
+  if (!launched) return;
+  await bounded(launched.browser.close(), CLOSE_BOUND_MS);
+  killProfile(launched.profile);
+}
+
+function armIdle(entry: Entry) {
+  clearTimeout(entry.timer);
+  if (entry.open > 0) return;
+  entry.timer = setTimeout(() => entry.open === 0 && void shut(entry), BROWSER_IDLE_MS);
+}
+
+//========== MAIN ==========
+async function openOnce(exit: string, headless: boolean): Promise<Tab> {
+  if (closing) throw new Error('worker is shutting down');
+  const key = `${exit}|${headless}`;
+  let entry = POOL.get(key);
+  if (!entry) {
+    const fresh: Entry = { key, open: 0, launching: null as unknown as Promise<Launched> };
+    fresh.launching = launch(fresh, headless).then((l) => (fresh.launched = l));
+    fresh.launching.catch(() => POOL.get(key) === fresh && POOL.delete(key));
+    POOL.set(key, (entry = fresh));
+  }
+  entry.open++;
+  clearTimeout(entry.timer);
+  try {
+    const { browser } = await entry.launching;
+    // a fresh tab per job; the browser's first tab is never touched (closing a wedged first tab killed the whole browser)
+    return { page: await browser.newPage(), entry };
+  } catch (e) {
+    entry.open--;
+    throw e;
+  }
+}
+
+// A cached browser can be half-dead (one Chromium process killed: CDP socket open, no 'disconnected', newPage fails):
+// recycle it and relaunch once.
+export async function openTab(exit: string, headless: boolean): Promise<Tab> {
+  try {
+    return await openOnce(exit, headless);
+  } catch (e) {
+    const entry = POOL.get(`${exit}|${headless}`);
+    if (!entry || closing) throw e;
+    await shut(entry);
+    return openOnce(exit, headless);
+  }
+}
+
+// A tab with a timed-out navigation never settles its CDP calls: bound the close, never wait for it.
+// shortcut: a tab whose renderer is stuck (infinite loop) outlives the bound until its browser closes; slice 07 may recycle the browser then
+export async function releaseTab({ page, entry }: Tab) {
+  await bounded(page.close(), RELEASE_BOUND_MS);
+  entry.open = Math.max(0, entry.open - 1);
+  armIdle(entry);
+}
+
+// A CDP call that timed out leaves the browser in an unknown state: drop it, the next job relaunches.
+export const recycle = (tab: Tab) => shut(tab.entry);
+
+export async function closeAll() {
+  closing = true;
+  await Promise.all([...POOL.values()].map(shut));
+  if (XVFB_DISPLAY) await XVFB_DISPLAY.catch(() => {}); // stopped during Xvfb's start: wait, then stop it
+  if (XVFB) {
+    const x = XVFB;
+    await new Promise<void>((r) => (x.once('exit', () => r()), x.kill('SIGTERM'), setTimeout(r, CLOSE_BOUND_MS).unref()));
+    x.kill('SIGKILL');
+  }
+}

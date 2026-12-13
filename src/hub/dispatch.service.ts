@@ -8,6 +8,7 @@ import { labelsOf, Queues } from './queues.service.js';
 import { type WorkerRow, WorkersService } from './workers.service.js';
 
 const EXTRA_KEYS = ['html', 'headers', 'cookies', 'console'] as const;
+const MAX_WORKER_ERRORS = 3; // free re-runs per job; the next worker_error fails it
 
 type Claimed = { attempt_id: string; job: { id: string; spec: unknown } }[];
 type Waiter = { worker: WorkerRow; free: number; labels: Set<string>; fire: (jobs: Claimed) => void; fail: (e: Error) => void };
@@ -117,6 +118,18 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
     if (!attempt || attempt.worker_id !== worker.id || attempt.outcome !== null) return { applied: false };
     const job = this.db.prepare('SELECT status, attempt_id, created_at, identity FROM jobs WHERE id = ?').get(attempt.job_id) as { status: string; attempt_id: string | null; created_at: string; identity: string | null };
     if (job.status !== 'running' || job.attempt_id !== attempt.id) return { applied: false };
+
+    // A worker's own failure (browser crash, launch error) is not the job's fault: back to the queue, free, up to MAX_WORKER_ERRORS times.
+    if (msg.outcome === 'worker_error') {
+      const prior = (this.db.prepare("SELECT COUNT(*) AS c FROM attempts WHERE job_id = ? AND outcome = 'worker_error'").get(attempt.job_id) as { c: number }).c;
+      if (prior < MAX_WORKER_ERRORS) {
+        this.db.tx(() => {
+          this.db.prepare('UPDATE attempts SET finished_at = ?, outcome = ?, http_status = ?, error = ? WHERE id = ?').run(new Date().toISOString(), msg.outcome, msg.http_status, msg.error, attempt.id);
+          this.db.prepare("UPDATE jobs SET status = 'queued', attempt_id = NULL, lease_until = NULL WHERE id = ?").run(attempt.job_id);
+        });
+        return { applied: true };
+      }
+    }
 
     const extras = Object.fromEntries(EXTRA_KEYS.filter((k) => msg[k] !== undefined).map((k) => [k, msg[k]]));
     const extrasPath = Object.keys(extras).length ? writeExtras(attempt.id, extras) : null;

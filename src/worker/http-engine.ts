@@ -3,7 +3,7 @@ import { type JobSpec, validateUrl, type WorkerResult } from '../contract/index.
 
 //========== VARIABLES ==========
 // A 200 that is really a block page: the body decides, not the status (Cloudflare serves challenges as 200, 403 and 503).
-const CHALLENGE = /just a moment|checking your browser|cf-browser-verification|enable javascript and cookies|attention required|are you a robot|unusual traffic|verify you are human/i;
+export const CHALLENGE = /just a moment|checking your browser|cf-browser-verification|enable javascript and cookies|attention required|are you a robot|unusual traffic|verify you are human/i;
 // Statuses that look like "this IP is burned here": blocked even when the job lists them in accept_status.
 const BLOCK_SHAPED = new Set([401, 402, 403, 407, 429]);
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);

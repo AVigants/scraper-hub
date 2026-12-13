@@ -1,6 +1,7 @@
 //========== IMPORTS ==========
 import { readFileSync } from 'node:fs';
 import { parseAllowHosts } from '../contract/index.js';
+import { closeAll } from './browsers.js';
 import { runLoop } from './loop.js';
 
 //========== VARIABLES ==========
@@ -22,9 +23,10 @@ if (!HUB_URL) die('HUB_URL is required');
 if (!WORKER_KEY) die('WORKER_KEY is required (npm run key -- worker <name>)');
 if (!Number.isInteger(SLOTS) || SLOTS < 1) die('SLOTS must be a positive integer');
 
-// A killed worker needs no cleanup: its leases expire and the hub re-queues the jobs.
-process.on('SIGTERM', () => process.exit(0));
-process.on('SIGINT', () => process.exit(0));
+// A stopped worker's leases expire and the hub re-queues its jobs; its browsers and Xvfb must not outlive it.
+const stop = () => void closeAll().finally(() => process.exit(0));
+process.on('SIGTERM', stop);
+process.on('SIGINT', stop);
 
 console.log(`worker ${WORKER_NAME} ready (slots=${SLOTS}, hub=${HUB_URL})`);
 await runLoop({ hubUrl: HUB_URL, key: WORKER_KEY, name: WORKER_NAME, slots: SLOTS, pollMs: POLL_MS, allowHosts: parseAllowHosts(), version: VERSION });

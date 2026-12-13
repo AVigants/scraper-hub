@@ -1,12 +1,13 @@
 //========== IMPORTS ==========
 import { gzipSync } from 'node:zlib';
 import { ClaimResponse, JobSpec, type WorkerResult } from '../contract/index.js';
+import { runBrowser } from './browser-engine.js';
 import { type EngineResult, runHttp } from './http-engine.js';
 
 //========== VARIABLES ==========
 export type Cfg = { hubUrl: string; key: string; name: string; slots: number; pollMs: number; allowHosts: string[]; version: string };
 
-const LABELS = ['http']; // declared, not yet exam-verified (slice 06)
+const LABELS = ['http', 'browser']; // declared, not yet exam-verified (slice 06)
 const HUB_TIMEOUT_MS = 20_000;
 const CLAIM_HOLD_MS = 25_000; // an idle worker asks the hub to hold its claim this long (the hub may hold less)
 const RESULT_TRIES = 10;
@@ -48,8 +49,7 @@ async function runJob(cfg: Cfg, attemptId: string, rawSpec: unknown): Promise<vo
   let out: EngineResult;
   try {
     const spec = JobSpec.parse(rawSpec);
-    if (spec.engine !== 'http') throw new Error(`engine "${spec.engine}" is not built yet`);
-    out = await runHttp(spec, cfg.allowHosts);
+    out = spec.engine === 'http' ? await runHttp(spec, cfg.allowHosts) : await runBrowser(spec, cfg.allowHosts);
   } catch (e) {
     out = { outcome: 'worker_error', http_status: null, final_url: null, scraped_at: new Date().toISOString(), error: (e as Error).message, data: null, warnings: [], timings: { queue_ms: 0, nav_ms: 0, challenge_ms: 0, script_ms: 0, total_ms: 0 } };
   }
