@@ -11,6 +11,7 @@ exec 9>/tmp/scraperhub-gate.lock
 flock -n 9 || { echo "gate: another heavy run is going, waiting for it"; flock -w 900 9 || { echo "gate: the lock was held for 15 min; try again"; exit 1; }; }
 # 9>&-: what the gate starts must not inherit the lock, or a leftover process would hold it
 [ -d node_modules ] || npm ci --no-audit --no-fund 9>&-
+rm -rf dist  # a stale dist/ keeps renamed or deleted tests running under the glob
 npm run build 9>&-
 for ((i = 1; i <= ${REPEAT:-1}; i++)); do
   echo "gate: test run $i/${REPEAT:-1}"
