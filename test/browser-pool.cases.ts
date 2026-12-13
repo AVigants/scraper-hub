@@ -1,3 +1,4 @@
+// Imported by browser.test.ts so both run in one process, one after the other: two Chromium-heavy files at once starve the timing tests (benchmarks, 1.5 s leases) of other slices.
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

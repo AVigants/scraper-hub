@@ -85,7 +85,7 @@ function seedProfile() {
   return dir;
 }
 
-// Every live (non-zombie) process of a browser: the ones carrying its profile dir, plus all their descendants (GPU, utility and
+// Every live (non-zombie) process of a browser: the ones with its profile dir anywhere in their command line (crashpad: --database=), plus all their descendants (GPU, utility and
 // renderer helpers, which do not all carry it). Chromium's children may be spawned while we look, so callers loop until it is empty.
 function profilePids(profile: string): number[] {
   const parent = new Map<number, number>();
@@ -97,7 +97,7 @@ function profilePids(profile: string): number[] {
       const [state, ppid] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
       if (state === 'Z') continue; // dead, waiting for its parent to reap it
       parent.set(Number(name), Number(ppid));
-      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes(`--user-data-dir=${profile}`)) roots.push(Number(name));
+      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes(profile)) roots.push(Number(name));
     } catch {} // gone already
   }
   const found = new Set(roots);

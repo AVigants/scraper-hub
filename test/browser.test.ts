@@ -1,6 +1,7 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { sleep } from './helpers/api.js';
+import './browser-pool.cases.js';
 import { makeStack } from './helpers/stack.js';
 import { JS_MARKER, MARKER } from './fixtures/site.js';
 

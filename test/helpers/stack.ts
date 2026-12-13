@@ -35,7 +35,8 @@ export function makeStack() {
     // Everything is stopped even when an assertion fails (a test file must never hang); leftovers are SIGKILLed, then reported.
     async cleanup() {
       const tree = workers.flatMap((w) => descendants(w.pid).map((p) => p.pid));
-      const mine = () => allProcs().filter((p) => tmps.some((d) => p.cmd.includes(`--user-data-dir=${d}`))).map((p) => p.pid);
+      const mine = () => allProcs().filter((p) => tmps.some((d) => p.cmd.includes(d))).map((p) => p.pid);
+      const leftCmds = new Map<number, string>();
       let left: number[] = [];
       let browsers: number[] = [];
       try {
@@ -43,6 +44,7 @@ export function makeStack() {
         // after the worker stops no Chromium or Xvfb it started remains: wait for the whole tree, with a deadline
         for (let i = 0; i < 300 && (tree.some(alive) || mine().length); i++) await sleep(50);
         left = tree.filter(alive);
+        for (const p of allProcs()) if (left.includes(p.pid)) leftCmds.set(p.pid, p.cmd.slice(0, 120));
         browsers = mine();
       } finally {
         for (const pid of [...left, ...browsers]) try { process.kill(pid, 'SIGKILL'); } catch {}
@@ -50,7 +52,7 @@ export function makeStack() {
         await Promise.allSettled(sites.map((s) => s.close()));
         dirs.forEach(rmDir);
       }
-      assert.deepEqual(left, [], 'processes left behind by the workers');
+      assert.deepEqual(left.map((pid) => `${pid} ${leftCmds.get(pid)}`), [], 'processes left behind by the workers');
       assert.deepEqual(browsers, [], 'Chromium left behind');
     },
   };
