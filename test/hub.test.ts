@@ -31,10 +31,11 @@ test('AC-00.2/3 documented defaults come from env only', () => {
     delete process.env.LEASE_MS;
     delete process.env.CLAIM_HOLD_MS;
     delete process.env.PRIORITY_CAP_TOTAL;
+    delete process.env.RETENTION_HOURS;
     delete process.env.SSRF_ALLOW_HOSTS;
-    assert.deepEqual(config(), { port: 3060, bind: '127.0.0.1', dataDir: './data', leaseMs: 60000, claimHoldMs: 25000, priorityCapTotal: 20, ssrfAllowHosts: [] });
-    Object.assign(process.env, { PORT: '4001', BIND: '0.0.0.0', DATA_DIR: '/x', LEASE_MS: '2000', CLAIM_HOLD_MS: '3000', PRIORITY_CAP_TOTAL: '7', SSRF_ALLOW_HOSTS: ' Localhost,127.0.0.1 ' });
-    assert.deepEqual(config(), { port: 4001, bind: '0.0.0.0', dataDir: '/x', leaseMs: 2000, claimHoldMs: 3000, priorityCapTotal: 7, ssrfAllowHosts: ['localhost', '127.0.0.1'] });
+    assert.deepEqual(config(), { port: 3060, bind: '127.0.0.1', dataDir: './data', leaseMs: 60000, claimHoldMs: 25000, priorityCapTotal: 20, retentionHours: 72, ssrfAllowHosts: [] });
+    Object.assign(process.env, { PORT: '4001', BIND: '0.0.0.0', DATA_DIR: '/x', LEASE_MS: '2000', CLAIM_HOLD_MS: '3000', PRIORITY_CAP_TOTAL: '7', RETENTION_HOURS: '1.5', SSRF_ALLOW_HOSTS: ' Localhost,127.0.0.1 ' });
+    assert.deepEqual(config(), { port: 4001, bind: '0.0.0.0', dataDir: '/x', leaseMs: 2000, claimHoldMs: 3000, priorityCapTotal: 7, retentionHours: 1.5, ssrfAllowHosts: ['localhost', '127.0.0.1'] });
   } finally {
     process.env = saved;
   }
