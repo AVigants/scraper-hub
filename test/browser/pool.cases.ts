@@ -2,7 +2,8 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { tempDir } from '../helpers/hub.js';
 import { sleep } from '../helpers/api.js';
 import { makeStack } from '../helpers/stack.js';
 import { alive, browsersOf, descendants, displayOf, until, xvfbsOf } from '../helpers/procs.js';
@@ -140,16 +141,26 @@ test('the browser\'s first tab is never used or closed: each job gets a fresh ta
   assert.deepEqual((await pages()).map((p) => p.id), [first.id], 'only the first tab is left: every job tab was closed');
 });
 
-test('a browser that cannot be spawned (CHROME_PATH missing or not executable) is a launch error: worker_error, re-queued free, 4 attempts, the worker survives', async () => {
+test('a browser that cannot be spawned (missing, a directory, bad shebang, CRLF shebang, not executable) is a launch error: worker_error, re-queued free, 4 attempts, the worker survives', async () => {
   const s = await t.site();
-  for (const path of ['/nonexistent/chromium', '/etc/hostname']) {
+  const dir = tempDir();
+  t.dirs.push(dir);
+  const script = (name: string, body: string) => (writeFileSync(`${dir}/${name}`, body, { mode: 0o755 }), `${dir}/${name}`);
+  const paths = [
+    '/nonexistent/chromium',
+    '/usr/bin', // a directory: spawn EACCES, which the X_OK pre-flight lets through
+    script('bad-interp.sh', '#!/nonexistent/interp\n'),
+    script('crlf.sh', '#!/bin/sh\r\nexit 1\r\n'),
+    '/etc/hostname',
+  ];
+  for (const path of paths) {
     const c = await t.stack({ CHROME_PATH: path });
     const job = await run(c, { engine: 'browser', url: s.url + uniq('/static') }, 60_000);
     assert.equal(job.status, 'failed', path);
-    assert.equal(job.error.class, 'worker_error');
-    assert.match(job.error.message, /cannot launch the browser/);
-    assert.deepEqual(job.attempts.map((a: { outcome: string }) => a.outcome), ['worker_error', 'worker_error', 'worker_error', 'worker_error']);
+    assert.equal(job.error.class, 'worker_error', path);
+    assert.match(job.error.message, /cannot launch the browser/, path);
+    assert.deepEqual(job.attempts.map((a: { outcome: string }) => a.outcome), ['worker_error', 'worker_error', 'worker_error', 'worker_error'], path);
     assert.ok(alive(c.worker.pid), `the worker survives ${path}`);
-    assert.equal(descendants(c.worker.pid).length, 0, 'nothing was started');
+    assert.equal(browsersOf(c.worker.pid).length, 0, `no browser is left running after ${path}`); // the shared Xvfb may be up
   }
 });

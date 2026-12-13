@@ -14,6 +14,7 @@ export function makeStack() {
   const tmps: string[] = [];
   let n = 0;
   return {
+    dirs,
     uniq: (path: string) => `${path}${path.includes('?') ? '&' : '?'}n=${++n}`,
     site: async (host = '127.0.0.1') => sites[sites.push(await startSite(host)) - 1],
     // 127.0.0.1 and localhost allowed at submit; the worker (named w1) allows 127.0.0.1 and the extra hosts

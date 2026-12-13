@@ -54,6 +54,17 @@ process.on('unhandledRejection', (err) => {
   throw err;
 });
 
+// ☠️ chrome-launcher spawns Chromium without an 'error' listener: a binary that cannot be spawned (a directory, a script with a
+// bad shebang, ENOENT, EACCES) becomes an uncaught exception that would kill the worker and strand its job. While a launch is
+// in flight such a spawn error rejects that launch; every other uncaught error still kills the worker.
+// shortcut: a spawn error rejects every launch in flight, not only the one that spawned (all use the same CHROME_PATH, so they fail alike); key it by PID if exits ever get their own binaries.
+const SPAWN_WAITERS = new Set<(e: Error) => void>();
+process.on('uncaughtException', (err) => {
+  if (SPAWN_WAITERS.size && /^spawn\b/.test((err as NodeJS.ErrnoException).syscall ?? '')) return SPAWN_WAITERS.forEach((reject) => reject(err));
+  console.error(err);
+  process.exit(1);
+});
+
 //========== HELPER FUNCTIONS ==========
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const bounded = (p: Promise<unknown>, ms: number) => Promise.race([p.catch(() => {}), sleep(ms)]);
@@ -120,7 +131,7 @@ async function killProfile(profile: string) {
 }
 
 async function launch(entry: Entry, headless: boolean): Promise<Launched> {
-  // chrome-launcher leaves the spawn 'error' event (ENOENT, EACCES) unhandled: that would kill the worker and strand the job. Fail it as a launch error instead.
+  // A clearer message for the common case (the path is not there / not executable); the uncaughtException guard above is the real fix.
   try {
     accessSync(CHROME_PATH, constants.X_OK);
   } catch (e) {
@@ -128,9 +139,11 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
   }
   const display = headless ? null : await xvfbDisplay();
   const profile = seedProfile();
+  let onSpawnError!: (e: Error) => void;
   try {
     const { connect } = createRequire(import.meta.url)('puppeteer-real-browser') as { connect: (o: object) => Promise<{ browser: Browser }> };
-    const { browser } = await connect({
+    const spawnFailed = new Promise<never>((_, reject) => SPAWN_WAITERS.add((onSpawnError = (e) => reject(new Error(`cannot launch the browser: ${e.message} (CHROME_PATH=${CHROME_PATH})`)))));
+    const { browser } = await Promise.race([spawnFailed, connect({
       ignoreAllFlags: true,
       disableXvfb: true,
       turnstile: true,
@@ -142,7 +155,7 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
         envVars: display ? { ...process.env, DISPLAY: display, WAYLAND_DISPLAY: undefined, XDG_SESSION_TYPE: 'x11' } : process.env, // Fedora's wrapper goes native Wayland when WAYLAND_DISPLAY is set: that would open on the desktop
       },
       connectOption: { defaultViewport: null, protocolTimeout: PROTOCOL_TIMEOUT_MS },
-    });
+    })]);
     browser.on('disconnected', () => {
       if (POOL.get(entry.key) === entry) POOL.delete(entry.key);
       clearTimeout(entry.timer);
@@ -152,6 +165,8 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
   } catch (e) {
     await killProfile(profile); // a launch that died half-way may have left Chromium running
     throw e;
+  } finally {
+    SPAWN_WAITERS.delete(onSpawnError);
   }
 }
 

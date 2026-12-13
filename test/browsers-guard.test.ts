@@ -15,3 +15,12 @@ test('a stray rejection raised inside puppeteer-real-browser (async targetcreate
   assert.doesNotMatch(other.stdout, /alive/);
   assert.notEqual(other.status, 0);
 });
+
+test('an uncaught exception still kills the worker: a spawn error with no launch in flight, and any other error', () => {
+  const spawnErr = probe(`setTimeout(() => { throw Object.assign(new Error('spawn /x ENOENT'), { syscall: 'spawn /x', code: 'ENOENT' }) }, 50)`);
+  assert.doesNotMatch(spawnErr.stdout, /alive/);
+  assert.notEqual(spawnErr.status, 0);
+  const other = probe(`setTimeout(() => { throw new Error('a real bug') }, 50)`);
+  assert.doesNotMatch(other.stdout, /alive/);
+  assert.notEqual(other.status, 0);
+});
