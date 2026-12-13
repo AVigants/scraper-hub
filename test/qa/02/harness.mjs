@@ -77,7 +77,7 @@ export function exited(child) {
 
 // MAX_PARALLEL / BENCH_MS (slice 05): pacing and benches are not under test here; one fixture site takes many jobs at once and many blocks.
 export async function startHub({ dataDir = tmp(), env = {} } = {}) {
-  const child = spawn('node', [HUB], { env: baseEnv({ DATA_DIR: dataDir, PORT: '0', MAX_PARALLEL: '100000', BENCH_MS: '1', ...env }), stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('node', [HUB], { env: baseEnv({ DATA_DIR: dataDir, PORT: '0', MAX_PARALLEL: '100000', BENCH_MS: '1', EXAM_OFF: '1', ...env }), stdio: ['ignore', 'pipe', 'pipe'] });
   procs.add(child);
   let out = '';
   const url = await new Promise((res, rej) => {
