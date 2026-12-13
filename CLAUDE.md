@@ -33,7 +33,7 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
   with Chromium). One at a time machine-wide, own cgroup capped at 5 CPUs / 8 GB / no swap, killed after 600 s
   (`RUN_TIMEOUT_S`), whole cgroup killed afterwards. `gate.sh` uses it. The guard refuses bare `node --test`, `npm test`
   and hand-started hubs/workers. Details: board/README.md "Machine resources".
-- `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`, then `dist/test/bench/*.bench.js` alone: timing benchmarks are `test/bench/*.bench.ts` (not `.test.`, so the parallel glob skips them) so no other file's load skews them).
+- `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`, then `dist/test/browser/*.chromium.js` alone (Chromium-heavy: next to other files it starved their timing tests), then `dist/test/bench/*.bench.js` alone: timing benchmarks are `test/bench/*.bench.ts` (not `.test.`, so the parallel glob skips them) so no other file's load skews them).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
   `npm run worker` (env `HUB_URL`, `WORKER_KEY`, `WORKER_NAME`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`; needs Chromium and Xvfb).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
@@ -57,7 +57,7 @@ src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim �
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
                 helpers/api.ts (hub + keys + request helpers), helpers/proxy.ts (502 fault proxy), helpers/stack.ts (hub + worker + sites; checks no Chromium / Xvfb is left),
                 helpers/procs.ts (/proc: a worker's browsers, Xvfb, display), fixtures/site.ts (local fixture site, incl. JS / challenge / hang pages),
-                bench/ (timing benchmarks, run alone after the rest), qa/ (QA's regression .test.mjs, run by npm test)
+                bench/ (timing benchmarks, run alone after the rest), browser/ (`*.chromium.ts`: every Chromium test, one process, run alone before the benchmarks), qa/ (QA's regression .test.mjs, run by npm test)
 ```
 
 ## Gotchas
