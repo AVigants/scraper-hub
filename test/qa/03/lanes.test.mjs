@@ -35,12 +35,16 @@ test('AC-03.4 a priority job submitted behind 200 bulk jobs starts on the next f
   const r = await A.submit({ jobs: Array.from({ length: 200 }, () => spec(uniq(site.url + '/slow?ms=1000'))) });
   assert.equal(r.json.tickets.length, 200);
   await until(() => site.hits('/slow?ms=1000') >= 2);
-  const t0 = Date.now();
+  let t0 = Date.now();
   const p = await A.submit(spec(uniq(site.url + '/slow?ms=1000&p=1'), { priority: 'priority' }));
   assert.equal(p.status, 202, p.text);
+  // The clock starts when the priority job is queued AND a slot is free: the first bulk job finishing (>= 1000 ms after it
+  // started, however slow the machine is) is what frees one. Measuring from the submit made the test depend on that duration.
+  await until(async () => (await A.call('GET', `/v1/batches/${r.json.batch_id}`)).json.counts.done >= 1, 8000, 20);
+  t0 = Math.max(t0, Date.now());
   const j = await A.until(p.json.id, ['done', 'failed'], 8000);
   const startedAt = site.starts.find((s) => s.path.includes('p=1')).t;
-  assert.ok(startedAt - t0 < 1500, `priority job started ${startedAt - t0} ms after submit (limit 1500)`);
+  assert.ok(startedAt - t0 < 1500, `priority job started ${startedAt - t0} ms after a slot freed (limit 1500)`);
   assert.equal(j.status, 'done');
   assert.equal(j.lane, 'priority');
   // ahead of every remaining bulk job: only the two bulk jobs running at submit time started before it
