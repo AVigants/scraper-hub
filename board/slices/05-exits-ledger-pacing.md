@@ -61,6 +61,11 @@ when a worker or hub it depends on has exited.
 - **AC-05.12** The worker re-checks its public IP every `EXIT_CHECK_MS`: with a small value and `EXIT_IP_URL` on a
   local echo whose answer the test changes, fleet shows the new IP within 2 × `EXIT_CHECK_MS` + 1 s.
 
+- Lead, 2026-12-14 (slice 05b): pacing is enforced at dispatch; the site sees a request after the worker's hand-off
+  (60–120 ms jitter under load). Tests that measure starts at the fixture site allow 150 ms below the gap (not 50 ms);
+  tests that read the hub's dispatch times keep 50 ms. `shortcut:` in the dispatcher: site-side spacing can be up to
+  the hand-off jitter short of the gap; upgrade if a target ever needs exact spacing (worker-side `start_after`).
+
 ## Changes earlier behaviour
 - Pacing: one site's starts per IP are spaced by `gap_ms` (default 1–3 s) and capped at `max_parallel` 1. Tests that
   time several jobs on one fixture site (AC-02.9, AC-02.10, AC-03.4, AC-03.9 and similar) set

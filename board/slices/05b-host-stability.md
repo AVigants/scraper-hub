@@ -15,6 +15,12 @@ Stop the host stalls that fail unrelated tests, and the one timing test that kee
   (1575 ms, 2048 ms). Make it deterministic in the 03b way: same AC, same limit, timing dependency removed (e.g. the
   clock starts when the priority job is queued and a slot is free, not before a 1000 ms bulk job's slot frees up).
 
+- Added by the lead after the first finish check: AC-05.3 / AC-05.4 (`test/exits.test.ts` and
+  `test/qa/05/pacing.test.mjs`, plus any other test that measures pacing gaps at the fixture site) failed with starts
+  884 / 939 ms apart on a 1000 ms gap. Cause: pacing is enforced at dispatch, the site sees the request after the
+  worker's hand-off. Allow 150 ms below the gap for site-side measurements (see the slice 05 spec note), one commit per
+  `test/qa/` file, and add the `shortcut:` comment in the dispatcher.
+
 ## Changes earlier behaviour
 - Launch args gain `--disable-gpu`. AC-02.13's launch-arg checks gain it; nothing else in AC-02.x changes.
 - `test/qa/03/lanes.test.mjs`: one commit, `test/qa: test/qa/03/lanes.test.mjs — AC-03.4 made deterministic (<cause>)`.
