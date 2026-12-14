@@ -55,9 +55,9 @@ export async function startHub(dataDir: string, extra: Record<string, string> = 
 }
 
 export function key(dataDir: string, ...args: string[]) {
-  // the CLI opens the hub's database with no busy timeout: while a running hub writes (a re-exam, a result) it can fail with "database is locked" (or fails for any other reason: a duplicate name takes 5 s to give up), so a failed run is tried again
+  // the CLI opens the hub's database with no busy timeout: while a running hub writes (a re-exam, a result) it can fail with "database is locked", so a failed run is tried again
   let r = spawnSync('node', [KEY_CLI, ...args], { env: childEnv(dataDir), encoding: 'utf8' });
-  for (let i = 0; i < 20 && r.status !== 0; i++) {
+  for (let i = 0; i < 20 && r.status !== 0 && /locked|busy/i.test(r.stderr); i++) {
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
     r = spawnSync('node', [KEY_CLI, ...args], { env: childEnv(dataDir), encoding: 'utf8' });
   }
