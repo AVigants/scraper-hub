@@ -1,6 +1,6 @@
 # Status
 
-⏸ Paused by Arthur (about an hour), 2026-12-14. Devs 06 and 08 told to stop at a safe point; resume: SendMessage the same agents.
+▶ Resumed 2026-12-14. 06 and 08 run their REPEAT=3 gates; 06 merges first.
 
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
 
