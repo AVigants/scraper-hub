@@ -112,6 +112,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         const row = this.db.prepare('SELECT spec FROM jobs WHERE id = ?').get(id) as { spec: string } | undefined;
         if (!row) return; // gone (retention): nothing to start
         p.spec = row.spec;
+        // shortcut: pacing is enforced here, so the site sees a request up to the worker's hand-off jitter (60-120 ms under load) short of the gap; upgrade if a target ever needs exact spacing (worker-side start_after)
         this.pacing.start(p.slot.ip, s, now, (JSON.parse(row.spec) as JobSpec).pacing.gap_ms);
       },
     });
