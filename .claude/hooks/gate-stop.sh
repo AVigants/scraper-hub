@@ -24,6 +24,7 @@ else
   RESULT=red
 fi
 echo "$(date -Is) agent=$ID branch=$(git branch --show-current) try=$TRIES result=$RESULT dir=$PWD" >> "$STATE/gate.log"
+printf "%s\n" "$OUT" > "$STATE/gate-last-${ID:-unknown}.log"  # the full gate output, for the lead
 
 if [ "$RESULT" = green ]; then rm -f "$COUNT"; exit 0; fi
 echo "$TRIES" > "$COUNT"
