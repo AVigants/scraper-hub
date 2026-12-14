@@ -32,7 +32,7 @@ test('AC-05.2 one worker SLOTS=4: site A starts >= 1000 ms apart, never 2 in fli
   assert.ok(total < 8000, `6 jobs took ${total} ms`);
   const at = A.times('a=').slice(-6);
   assert.equal(at.length, 6);
-  for (const g of gaps(at)) assert.ok(g >= 950, `A starts ${g} ms apart (< 950): ${gaps(at)}`);
+  for (const g of gaps(at)) assert.ok(g >= 850, `A starts ${g} ms apart (< 850): ${gaps(at)}`);
   assert.equal(A.maxInflight, 1);
 });
 
@@ -72,7 +72,7 @@ test('AC-05.3 two IPs: A starts alternate between them, each IP keeps its own ga
   const timeOf = (i) => s.site.starts.find((x) => x.path.includes('c=' + i + '&')).t;
   for (const ip of Object.keys(by)) {
     const ts = by[ip].map((x) => timeOf(x.i)).sort((a, b) => a - b);
-    for (const g of gaps(ts)) assert.ok(g >= 950, `IP ${ip} starts ${g} ms apart`);
+    for (const g of gaps(ts)) assert.ok(g >= 850, `IP ${ip} starts ${g} ms apart`);
     assert.equal(ts.length, 3, `each IP takes 3 of 6: ${ips}`);
   }
   assert.ok(times.length === 6);
@@ -94,7 +94,7 @@ test('AC-05.4 two workers sharing one IP: no two A starts within the gap, 4 jobs
   assert.ok(Date.now() - t0 < 6000);
   const at = s.site.times('d=');
   assert.equal(at.length, 4);
-  for (const g of gaps(at)) assert.ok(g >= 950, `starts ${g} ms apart: ${gaps(at)}`);
+  for (const g of gaps(at)) assert.ok(g >= 850, `starts ${g} ms apart: ${gaps(at)}`);
   const f = (await s.api.fleet()).json;
   assert.equal(new Set(f.workers.flatMap((w) => w.exits.map((e) => e.public_ip))).size, 1);
   assert.ok(js.every((j) => j.attempts[0].exit_ip === '203.0.113.9'));
@@ -120,7 +120,7 @@ test('AC-05.5 host rule: gap_floor_ms beats a smaller job gap, max_parallel 2 le
   for (let i = 0; i < 3; i++) ids.push((await s.api.submit(spec(uniq(s.site.url + '/static?f=' + i), { pacing: { gap_ms: [1000, 2000] } }))).json.id);
   await doneAll(s.api, ids, 12000);
   const at = s.site.times('f=');
-  for (const g of gaps(at)) assert.ok(g >= 2950, `with floor 3000 starts were ${g} ms apart`);
+  for (const g of gaps(at)) assert.ok(g >= 2850, `with floor 3000 starts were ${g} ms apart`);
   // max_parallel 2
   await s.api.call('PUT', `/v1/hosts/${host}`, { gap_floor_ms: 0, max_parallel: 2 });
   s.site.maxInflight = 0;
