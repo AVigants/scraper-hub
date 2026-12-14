@@ -96,7 +96,7 @@ test('guard scope: a non-spawn uncaught error while a launch is in flight still 
   const sb = slowBrowser();
   t.after(sb.reap);
   const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
-b.openTab('direct', true).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message));
+b.openTab({ exit: { name: 'direct' }, url: null }, true, { userAgent: null, cookies: [] }).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message));
 setTimeout(() => { throw new Error('QA-BOOM'); }, 1500);
 setTimeout(() => console.log('STILL-ALIVE'), 6000);`, { CHROME_PATH: sb.path });
   assert.equal(r.code, 1, r.out);
@@ -108,7 +108,7 @@ test('guard scope: an error that only says "spawn" in its message (no syscall) w
   const sb = slowBrowser();
   t.after(sb.reap);
   const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
-b.openTab('direct', true).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message));
+b.openTab({ exit: { name: 'direct' }, url: null }, true, { userAgent: null, cookies: [] }).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message));
 setTimeout(() => { throw new Error('spawn ENOENT fake'); }, 1500);
 setTimeout(() => console.log('STILL-ALIVE'), 6000);`, { CHROME_PATH: sb.path });
   assert.equal(r.code, 1, r.out);
@@ -119,7 +119,7 @@ test('guard scope: an EAGAIN/other-syscall error in flight (syscall "read") stil
   const sb = slowBrowser();
   t.after(sb.reap);
   const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
-b.openTab('direct', true).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message));
+b.openTab({ exit: { name: 'direct' }, url: null }, true, { userAgent: null, cookies: [] }).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message));
 setTimeout(() => { const e = new Error('read ECONNRESET'); e.syscall = 'read'; e.code = 'ECONNRESET'; throw e; }, 1500);
 setTimeout(() => console.log('STILL-ALIVE'), 6000);`, { CHROME_PATH: sb.path });
   assert.equal(r.code, 1, r.out);
@@ -139,7 +139,7 @@ test('guard scope: a non-Error thrown WHILE a launch is in flight exits non-zero
     const sb = slowBrowser();
     t.after(sb.reap);
     const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
-b.openTab('direct', true).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message));
+b.openTab({ exit: { name: 'direct' }, url: null }, true, { userAgent: null, cookies: [] }).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message));
 setTimeout(() => { throw ${v}; }, 1500);
 setTimeout(() => console.log('STILL-ALIVE'), 6000);`, { CHROME_PATH: sb.path });
     assert.notEqual(r.code, 0, `${v}: ${r.out}`);
@@ -150,7 +150,7 @@ setTimeout(() => console.log('STILL-ALIVE'), 6000);`, { CHROME_PATH: sb.path });
 test('guard scope: waiters are cleaned up — after a failed launch a later spawn error with no launch in flight exits 1', { timeout: 3000 }, async (t) => {
   const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
 const cp = await import('node:child_process');
-await b.openTab('direct', true).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message.slice(0, 60)));
+await b.openTab({ exit: { name: 'direct' }, url: null }, true, { userAgent: null, cookies: [] }).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message.slice(0, 60)));
 await new Promise((r) => setTimeout(r, 500));
 cp.spawn('/nonexistent/x-qa');
 setTimeout(() => console.log('STILL-ALIVE'), 4000);`, { CHROME_PATH: '/usr/bin' });
@@ -163,7 +163,7 @@ test('guard scope: the intended case — a spawn error during a launch rejects t
   const sb = slowBrowser();
   t.after(sb.reap);
   const r = await runChild(t, `const b = await import(${JSON.stringify('__BROWSERS__')});
-b.openTab('direct', true).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message.slice(0, 80)));
+b.openTab({ exit: { name: 'direct' }, url: null }, true, { userAgent: null, cookies: [] }).then(() => console.log('LAUNCHED'), (e) => console.log('REJECTED ' + e.message.slice(0, 80)));
 setTimeout(() => { const e = new Error('spawn /fake ENOENT'); e.syscall = 'spawn /fake'; e.code = 'ENOENT'; throw e; }, 1500);
 setTimeout(() => { console.log('STILL-ALIVE'); process.exit(0); }, 4000);`, { CHROME_PATH: sb.path });
   assert.equal(r.code, 0, r.out);
