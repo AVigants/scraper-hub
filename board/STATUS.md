@@ -1,8 +1,6 @@
 # Status
 
-⏸ Paused by Arthur on 2026-12-14 ~01:00 until the next day. Devs 06 and 08 told to stop at a safe point. Resume: SendMessage the same agents.
-On resume: `test/qa/03/lanes.test.mjs` AC-03.4 flaked again (1575 ms and 2048 ms vs a 1500 ms limit): make it deterministic before more gates trip on it.
-On resume, also: dev 06 reports nouveau GPU timeouts (g84_bar_flush) from Chromium at hundreds-thousands/min during every Chromium run, with ~39 s host stalls failing unrelated tests. The GPU flags (`--enable-gpu-rasterization`, `--ignore-gpu-blocklist`) come from Fedora's chromium wrapper, not our code. Verify in `journalctl -k`, then try `--disable-gpu` in the worker's launch args (Xvfb has no GPU anyway) as a small follow-up on main.
+▶ Resumed 2026-12-14. First 05b (GPU off + AC-03.4 deterministic), then 06 and 08 rebase on it and finish.
 
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
 
@@ -17,6 +15,7 @@ On resume, also: dev 06 reports nouveau GPU timeouts (g84_bar_flush) from Chromi
 | 03b | Test stability (test-only) | tests | 03 | merged | 1 | QA r1 pass, tag slice-03b |
 | 04 | Cache + dedup | hub | 03 | merged | 2 | QA r2 pass, tag slice-04; lead fixed AC-04.9 QA test race |
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | merged | 1 | QA r1 pass, tag slice-05 |
+| 05b | Host stability (GPU off, AC-03.4) | worker + tests | 05 | dev r1 | 1 | nouveau: 2.29 M kernel lines in 5.5 h from Chromium |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | dev r1 | 1 | paused at a0f1a84 (fixed key-CLI busy_timeout race); REPEAT=3 not yet green, run-2 stalls blamed on host GPU |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
 | 08 | BigQuery logger | ops | 05 | dev r1 | 1 | paused at c575e48: built, final gate not confirmed (AC-08.6 chromium after TTL change unseen); LIVE skipped; merge after 06 conflicts db/workers/dispatch, exam jobs must log via Outbox |
