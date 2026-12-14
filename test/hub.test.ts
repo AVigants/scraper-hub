@@ -122,7 +122,8 @@ test('AC-00.9 Swagger UI and OpenAPI JSON', async () => {
 
 test('AC-00.7/8 test plumbing: port 0, temp DATA_DIR, qa folder runs', () => {
   const pkg = JSON.parse(readFileSync(join(import.meta.dirname, '../../package.json'), 'utf8'));
-  assert.match(pkg.scripts.test, /test\/qa\/\*\*\/\*\.test\.mjs/);
-  assert.match(pkg.scripts.test, /dist\/test\/\*\*\/\*\.test\.js/);
+  assert.match(pkg.scripts.test, /npm run test:main/);
+  assert.match(pkg.scripts["test:main"], /test\/qa\/\*\*\/\*\.test\.mjs/);
+  assert.match(pkg.scripts["test:main"], /dist\/test\/\*\*\/\*\.test\.js/);
   assert.equal(pkg.scripts.gate, 'bash scripts/gate.sh');
 });
