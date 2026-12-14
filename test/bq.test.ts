@@ -6,7 +6,7 @@ import { TABLES } from '../src/hub/bq/schema.js';
 import { setup, type Ctx } from './helpers/api.js';
 import { outbox, startFakeBq, until, type FakeBq } from './helpers/bq.js';
 import { addWorker, fleetWhen, startEcho } from './helpers/fleet.js';
-import { rmDir, startHub, tempDir, type Hub, type Worker } from './helpers/hub.js';
+import { key, rmDir, startHub, tempDir, type Hub, type Worker } from './helpers/hub.js';
 import { claimStub, passExam } from './helpers/exam.js';
 import { alive } from './helpers/procs.js';
 import { startSite, type Site } from './fixtures/site.js';
@@ -244,7 +244,9 @@ test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { ti
   workers.push(wa, wb);
   c.dead = () => wa.exited() ?? wb.exited();
   await fleetWhen(c, (x) => x.workers.filter((k: any) => k.online).length === 2, 3000, c.dead);
-  // 3 jobs nobody can run (no worker has the label): they queue; one slow job keeps a slot busy
+  // 3 jobs that wait: only a stub (online, no free slot) holds the `gpu` label (slice 06 fails a job no online worker can run at submit); one slow job keeps a slot busy
+  const stub = key(c.hub.dataDir, 'worker', 'stub').key!;
+  assert.equal((await c.post('/v1/worker/claim', { free: 0, labels: ['http', 'browser', 'gpu'], version: 'test', hold_ms: 0 }, { key: stub })).status, 200);
   for (const priority of ['bulk', 'bulk', 'priority']) assert.equal((await c.submit(spec(s.url + uniq('/static'), { requires: ['gpu'], priority }))).status, 202);
   const slow = await (await c.submit(spec(s.url + uniq('/slow?ms=4000')))).json();
   await fleetWhen(c, (x) => x.workers.some((k: any) => k.in_flight === 1), 3000, c.dead);
@@ -252,7 +254,7 @@ test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { ti
   const snapshots = () => {
     const by = new Map<string, any[]>();
     for (const r of f.rows('fleet')) by.set(r.ts, [...(by.get(r.ts) ?? []), r]);
-    return [...by.values()].filter((g) => g.length === 3);
+    return [...by.values()].filter((g) => g.length === 4); // wa, wb, the stub, the hub
   };
   const t0 = Date.now();
   const snap = await until('a fleet snapshot with a busy slot', () => snapshots().find((g) => g.some((r) => r.busy === 1)), EVERY + 1000, c.dead).catch(async (e) => {
@@ -260,15 +262,15 @@ test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { ti
   });
   const hubRow = snap.find((r) => r.kind === 'hub');
   assert.equal(hubRow.worker, null);
-  assert.deepEqual([hubRow.queued_exam, hubRow.queued_priority, hubRow.queued_bulk, hubRow.workers_online], [0, 1, 2, 2]);
+  assert.deepEqual([hubRow.queued_exam, hubRow.queued_priority, hubRow.queued_bulk, hubRow.workers_online], [0, 1, 2, 3]);
   assert.ok(Number.isInteger(hubRow.oldest_queued_s) && hubRow.oldest_queued_s >= 0 && hubRow.oldest_queued_s < 10);
-  const rows = snap.filter((r) => r.kind === 'worker').sort((a, b) => a.worker.localeCompare(b.worker));
+  const rows = snap.filter((r) => r.kind === 'worker' && r.worker !== 'stub').sort((a, b) => a.worker.localeCompare(b.worker));
   assert.deepEqual(rows.map((r) => [r.worker, r.slots, r.browsers, r.chromium, r.version, r.sha]), [['wa', 2, 0, 0, VERSION, 'abc1234'], ['wb', 1, 0, 0, VERSION, 'abc1234']]);
   assert.equal(rows[0].busy + rows[1].busy, 1); // the hub's own count of running attempts
   assert.ok(rows.every((r) => r.rss_bytes > 10_000_000), JSON.stringify(rows));
   // the next interval brings the next snapshot
   const next = await until('the next snapshot', () => snapshots().find((g) => g[0].ts > snap[0].ts), EVERY + 1000, c.dead);
-  assert.equal(next.length, 3);
+  assert.equal(next.length, 4);
   assert.ok(Date.now() - t0 < 2 * EVERY + 2000);
   assert.equal((await c.wait(slow.id, 8000)).status, 'done');
 });
