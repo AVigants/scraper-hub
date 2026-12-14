@@ -124,11 +124,12 @@ test('AC-02.13 navigator.webdriver false; launch args', { timeout: 7000 }, async
   const mains = S.worker.browsers();
   assert.equal(mains.length, 1, 'one browser: ' + mains.map((m) => m.cmd).join('|'));
   assert.match(mains[0].cmd, /--disable-blink-features=AutomationControlled/);
+  assert.match(mains[0].cmd, / --disable-gpu( |$)/);
   for (const p of S.worker.tree()) assert.doesNotMatch(p.cmd, /--no-sandbox/);
   // headful as well
   const h = await S.api.run(bspec(S.u('/static'), { browser: { headless: false }, script: 'navigator.webdriver' }));
   assert.strictEqual(h.result.data, false);
-  for (const p of S.worker.browsers()) { assert.match(p.cmd, /AutomationControlled/); assert.doesNotMatch(p.cmd, /--no-sandbox/); }
+  for (const p of S.worker.browsers()) { assert.match(p.cmd, /AutomationControlled/); assert.match(p.cmd, / --disable-gpu( |$)/); assert.doesNotMatch(p.cmd, /--no-sandbox/); }
 });
 
 test('AC-02.14 extras only when requested', { timeout: 10000 }, async () => {
