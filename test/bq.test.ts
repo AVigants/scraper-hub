@@ -7,6 +7,7 @@ import { setup, type Ctx } from './helpers/api.js';
 import { outbox, startFakeBq, until, type FakeBq } from './helpers/bq.js';
 import { addWorker, fleetWhen, startEcho } from './helpers/fleet.js';
 import { rmDir, startHub, tempDir, type Hub, type Worker } from './helpers/hub.js';
+import { claimStub, passExam } from './helpers/exam.js';
 import { alive } from './helpers/procs.js';
 import { startSite, type Site } from './fixtures/site.js';
 
@@ -356,6 +357,28 @@ test('retention: sent outbox rows older than RETENTION_HOURS go, unsent ones sta
   assert.equal(outbox(c.hub.dataDir).length, 2, 'the unsent rows stay');
   f.set(null);
   await until('the kept rows to arrive', () => f.inserted.attempts.length === 3 && f.inserted.jobs.length === 3, 2 * FLUSH_MS + 700);
+});
+
+test('slice 06 exam jobs are logged too: lane and client `exam`, apart from real jobs', { timeout: 8000 }, async () => {
+  const f = await fake();
+  const s = await site();
+  const c = await hub(f, { EXAM_OFF: '' }); // the exam runs: a stub worker sits it (test/helpers/exam.ts)
+  await passExam(c, c.workerKey);
+  const sub = await (await c.submit(spec(s.url + uniq('/static')))).json(); // one real job beside it (same version as the exam stub: no new exam)
+  const { rest } = await claimStub(c, c.workerKey, 'v1');
+  assert.equal(rest[0]?.job.id, sub.id);
+  assert.equal((await c.result(rest[0].attempt_id)).applied, true);
+  await until('exam and job rows', () => f.rows('jobs').some((j) => j.lane === 'bulk') && f.rows('jobs').filter((j) => j.lane === 'exam').length >= 4, 5000);
+  const exam = f.rows('attempts').filter((a) => a.lane === 'exam');
+  const examJobs = f.rows('jobs').filter((j) => j.lane === 'exam');
+  assert.ok(exam.length >= 4 && exam.length === examJobs.length, `${exam.length} exam attempts, ${examJobs.length} exam jobs`);
+  for (const r of [...exam, ...examJobs]) assert.deepEqual([r.client, r.worker ?? 'w1', r.outcome], ['exam', 'w1', 'ok']);
+  assert.ok(exam.every((a) => a.n === 1 && a.exit === 'direct'));
+  const real = f.rows('attempts').filter((a) => a.lane === 'bulk');
+  assert.deepEqual(real.map((a) => a.client), ['ducky']);
+  // the Grafana queries leave the exam out (lane != 'exam'), except the per-lane queue wait
+  const sql = readFileSync(join(ROOT, 'docs/bq-queries.sql'), 'utf8').replace(/--.*$/gm, '').split(';').map((x) => x.trim()).filter(Boolean);
+  assert.deepEqual(sql.map((q) => q.includes("lane != 'exam'")), [true, true, true, false]);
 });
 
 test('AC-08.10 docs/bq-queries.sql: the 4 queries use only columns of the schemas', () => {

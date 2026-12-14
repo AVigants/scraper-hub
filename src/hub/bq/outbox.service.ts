@@ -10,6 +10,7 @@ import { TBLS, type Tbl } from './schema.js';
 
 const BATCH = 500; // unsent rows per table per request
 
+// Exam jobs (slice 06, client_id 0) are logged like any other: lane `exam`, client `exam`. docs/bq-queries.sql leaves them out of success rates, latency and blocks.
 // The BigQuery outbox: rows are written next to the attempt or job they describe (same transaction), a timer sends them
 // in batches, a failed send leaves them for the next one. Dispatch never waits for BigQuery. BQ_PROJECT unset → every method is a no-op.
 @Injectable()
@@ -51,8 +52,8 @@ export class Outbox implements OnModuleInit, OnModuleDestroy {
     const a = this.db
       .prepare(
         `SELECT a.job_id, a.n, a.started_at, a.finished_at, a.outcome, a.http_status, a.error, a.exit_name, a.exit_ip, w.name AS worker, w.id AS worker_id,
-                j.lane, j.site, j.created_at, j.spec, c.name AS client
-         FROM attempts a JOIN jobs j ON j.id = a.job_id JOIN workers w ON w.id = a.worker_id JOIN clients c ON c.id = j.client_id WHERE a.id = ?`,
+                j.lane, j.site, j.created_at, j.spec, COALESCE(c.name, 'exam') AS client
+         FROM attempts a JOIN jobs j ON j.id = a.job_id JOIN workers w ON w.id = a.worker_id LEFT JOIN clients c ON c.id = j.client_id WHERE a.id = ?`,
       )
       .get(attemptId) as Record<string, string | number | null> | undefined;
     if (!a) return;
@@ -72,8 +73,8 @@ export class Outbox implements OnModuleInit, OnModuleDestroy {
     if (!this.cfg) return;
     const j = this.db
       .prepare(
-        `SELECT j.id, j.batch_id, j.lane, j.site, j.error_class, j.cached, j.created_at, j.finished_at, j.spec, c.name AS client, r.outcome AS result_outcome
-         FROM jobs j JOIN clients c ON c.id = j.client_id LEFT JOIN results r ON r.id = j.result_id WHERE j.id = ?`,
+        `SELECT j.id, j.batch_id, j.lane, j.site, j.error_class, j.cached, j.created_at, j.finished_at, j.spec, COALESCE(c.name, 'exam') AS client, r.outcome AS result_outcome
+         FROM jobs j LEFT JOIN clients c ON c.id = j.client_id LEFT JOIN results r ON r.id = j.result_id WHERE j.id = ?`,
       )
       .get(id) as Record<string, string | number | null> | undefined;
     if (!j || !j.finished_at) return;

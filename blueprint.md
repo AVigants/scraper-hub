@@ -357,6 +357,8 @@ Dataset `a-v-dev.scraperhub` (EU), created with its tables at boot if missing (4
   browsers, RSS, Chromium processes, version, sha) and one hub row (`kind` hub: queued per lane, age of the oldest
   queued job, workers online). Workers send `stats` with each claim and lease renewal (a full worker sends no claims), the hub keeps the latest in memory; `busy` is the hub's own count of running attempts.
 
+Exam jobs (slice 06) are logged like any job: `lane` = `exam`, `client` = `exam`; the Grafana queries for success rate, latency and blocks leave them out.
+
 Never exported: job headers, cookies, script, extras. `bytes` is the page body for the http engine; the browser engine
 knows it only when the job returns the html. Grafana queries: `docs/bq-queries.sql`.
 

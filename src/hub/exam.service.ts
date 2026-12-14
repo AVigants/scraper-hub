@@ -1,6 +1,7 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomBytes } from 'node:crypto';
 import { JobSpec, type WorkerResult, ulid } from '../contract/index.js';
+import { Outbox } from './bq/outbox.service.js';
 import { config } from './config.js';
 import { Db } from './db.js';
 import { Queues } from './queues.service.js';
@@ -87,6 +88,7 @@ export class ExamService implements OnModuleInit, OnModuleDestroy {
     private readonly db: Db,
     private readonly workers: WorkersService,
     private readonly queues: Queues,
+    private readonly outbox: Outbox,
   ) {}
 
   onModuleInit() {
@@ -153,6 +155,7 @@ export class ExamService implements OnModuleInit, OnModuleDestroy {
         this.db.prepare("UPDATE exams SET status = 'replaced' WHERE token = ?").run(ex.token);
         for (const j of this.db.prepare("SELECT id, status FROM jobs WHERE exam = ? AND status IN ('queued', 'running')").all(ex.token) as { id: string; status: string }[]) {
           this.db.prepare("UPDATE jobs SET status = 'cancelled', finished_at = ?, error_class = 'cancelled', error = 'exam replaced' WHERE id = ?").run(now.toISOString(), j.id);
+          this.outbox.job(j.id);
           if (j.status === 'queued') dropped.push(j.id);
         }
       }

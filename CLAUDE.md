@@ -104,7 +104,7 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
 - BigQuery logger (slice 08): `BQ_PROJECT` unset = off (no outbox rows, no requests). `BQ_DATASET` (scraperhub), `BQ_LOCATION` (EU), `BQ_FLUSH_MS` (60000), `BQ_TIMEOUT_MS` (10000, per request),
   `FLEET_EVERY_MS` (60000), `BQ_API` / `BQ_TOKEN_URL` (tests: the fake in `test/helpers/bq.ts`), credentials `GOOGLE_APPLICATION_CREDENTIALS` or gcloud ADC. The test helper hub strips every `BQ_*` and the
   credentials from the parent env: a test hub talks to BigQuery only through a fake. Outbox rows are written inside the attempt's / ticket's transaction (`Outbox.attempt` / `Outbox.job`); every new path that
-  finishes a ticket must call `Outbox.job`. A row's `insertId` is its outbox id (AUTOINCREMENT: never reused). The worker's `GIT_SHA` env overrides `git rev-parse`.
+  finishes a ticket must call `Outbox.job` (exam jobs too: lane `exam`, client `exam`, left out of the Grafana queries 1-3). A row's `insertId` is its outbox id (AUTOINCREMENT: never reused). The worker's `GIT_SHA` env overrides `git rev-parse`.
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary
