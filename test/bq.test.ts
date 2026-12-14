@@ -370,7 +370,7 @@ test('slice 06 exam jobs are logged too: lane and client `exam`, apart from real
   const { rest } = await claimStub(c, c.workerKey, 'v1');
   assert.equal(rest[0]?.job.id, sub.id);
   assert.equal((await c.result(rest[0].attempt_id)).applied, true);
-  await until('exam and job rows', () => f.rows('jobs').some((j) => j.lane === 'bulk') && f.rows('jobs').filter((j) => j.lane === 'exam').length >= 4, 5000);
+  await until('exam and job rows', () => f.rows('jobs').some((j) => j.lane === 'bulk') && f.rows('attempts').some((x) => x.lane === 'bulk') && f.rows('jobs').filter((j) => j.lane === 'exam').length >= 4, 5000);
   const exam = f.rows('attempts').filter((a) => a.lane === 'exam');
   const examJobs = f.rows('jobs').filter((j) => j.lane === 'exam');
   assert.ok(exam.length >= 4 && exam.length === examJobs.length, `${exam.length} exam attempts, ${examJobs.length} exam jobs`);
