@@ -1,6 +1,6 @@
 # Status
 
-▶ Resumed 2026-12-14. 06 and 08 run their REPEAT=3 gates; 06 merges first.
+▶ 06 merged. 08 rebases on it; 07 starts (09 after one dev slot frees: max 2 devs).
 
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
 
@@ -16,9 +16,9 @@
 | 04 | Cache + dedup | hub | 03 | merged | 2 | QA r2 pass, tag slice-04; lead fixed AC-04.9 QA test race |
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | merged | 1 | QA r1 pass, tag slice-05 |
 | 05b | Host stability (GPU off, AC-03.4) | worker + tests | 05 | merged | 1 | QA r1 pass, tag slice-05b |
-| 06 | Exam, labels, enrollment | hub + worker | 05 | qa r1 | 1 | dev REPEAT=3 green 172b474 |
+| 06 | Exam, labels, enrollment | hub + worker | 05 | merged | 1 | QA r1 pass, tag slice-06 |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
-| 08 | BigQuery logger | ops | 05 | dev r1 | 1 | paused at e342a4e (rebased on 05b); REPEAT=3 run 1 green, 2–3 left; after 06: rebase + exam jobs via Outbox; LIVE skipped |
+| 08 | BigQuery logger | ops | 05 | dev r1 | 1 | REPEAT=3 green e342a4e; now: rebase on 06 + exam jobs via Outbox, then QA; LIVE skipped |
 | 09 | MCP + Swagger | hub | 06 | todo | | |
 | 10 | Chaos + 24 h soak | all | 07, 08, 09 | todo | | LIVE soak needs Arthur |
 

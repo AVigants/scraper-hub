@@ -48,7 +48,7 @@ when a worker or hub it depends on has exited.
   of the flag file's removal. *Check:* `CHROME_PATH` = a wrapper script that execs Chromium while a flag file is absent and exits 1 while it
   exists, and a small
   `BROWSER_IDLE_MS` so the next job relaunches.
-- **AC-06.7** 5 `network` failures in a row across 3 sites (closed ports on 127.0.0.1, 127.0.0.2, 127.0.0.3) → a
+- **AC-06.7** (an http-only worker; a browser worker's re-exam takes ~4.5 s) 5 `network` failures in a row across 3 sites (closed ports on 127.0.0.1, 127.0.0.2, 127.0.0.3) → a
   re-exam runs within 5 s of the 5th failure (fleet shows a new exam time).
 - **AC-06.8** A periodic or version-triggered re-exam keeps routing on the old labels until graded (re-exam graded within 15 s).
 - **AC-06.9** Right token → key; wrong token → 401; no `ENROLL_TOKEN` → 404; re-enrolling → the old key gets 401 and
