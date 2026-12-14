@@ -124,6 +124,8 @@ export class Db extends DatabaseSync implements OnModuleDestroy {
         note TEXT
       );
     `);
+    // Slice 07: an exit a worker found dead is not chosen until a check finds it up.
+    if (!(this.prepare('PRAGMA table_info(exits)').all() as { name: string }[]).some((c) => c.name === 'up')) this.exec('ALTER TABLE exits ADD COLUMN up INTEGER NOT NULL DEFAULT 1');
     // Slice 06: labels come from the exam. workers.exam_at = when the last exam was graded (null = never: only exam jobs until then),
     // exam_token = the exam running now; jobs.exam = the exam token of an exam job.
     const wcols = (this.prepare('PRAGMA table_info(workers)').all() as { name: string }[]).map((c) => c.name);

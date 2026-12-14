@@ -4,11 +4,13 @@ import { Outcome } from './job.js';
 export const IsoUtc = z.iso.datetime();
 
 // One way out to the internet a worker has. public_ip: what an IP echo says through that exit (null until known).
+// up: false = the worker found the exit dead (a proxy that does not answer); the hub stops choosing it until a check finds it up.
 export const Exit = z.strictObject({
   name: z.string().min(1).max(64),
   pool: z.string().min(1).max(64),
   country: z.string().max(8).nullable().default(null),
   public_ip: z.string().max(64).nullable().default(null),
+  up: z.boolean().default(true),
 });
 export type Exit = z.infer<typeof Exit>;
 

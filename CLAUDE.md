@@ -35,7 +35,7 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
   and hand-started hubs/workers. Details: board/README.md "Machine resources".
 - `npm run build` (tsc → `dist/`), `npm test` (tsc, then `node --test` over `dist/test/**/*.test.js` and `test/qa/**/*.test.mjs`, then `dist/test/browser/*.chromium.js` alone (Chromium-heavy: next to other files it starved their timing tests), then `dist/test/bench/*.bench.js` alone: timing benchmarks are `test/bench/*.bench.ts` (not `.test.`, so the parallel glob skips them) so no other file's load skews them).
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
-  `npm run worker` (env `HUB_URL`, `WORKER_KEY` or `ENROLL_TOKEN` + `DATA_DIR` (saves its key in `DATA_DIR/worker-key`), `WORKER_NAME`, `WORKER_VERSION`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`, `LAUNCH_TIMEOUT_MS`; needs Chromium and Xvfb).
+  `npm run worker` (env `HUB_URL`, `EXITS_FILE`, `MAX_BROWSERS`, `EXIT_IP_URL`, `EXIT_CHECK_MS`, `WORKER_KEY` or `ENROLL_TOKEN` + `DATA_DIR` (saves its key in `DATA_DIR/worker-key`), `WORKER_NAME`, `WORKER_VERSION`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`, `LAUNCH_TIMEOUT_MS`; needs Chromium and Xvfb).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
 - Hub: `GET /v1/health` (open), `GET /v1/whoami`, client routes `POST /v1/jobs[?wait=s]` (one job or `{ jobs: [...] }` ≤ 1000), `GET /v1/jobs/:id[?wait=s]`,
   `DELETE /v1/jobs/:id`, `GET` / `DELETE /v1/batches/:id` (Bearer client key),
@@ -55,10 +55,10 @@ src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), 
                 exam.service.ts (the exam: tests, pages, grading, triggers; labels come from it), exam.controller.ts (GET /exam/:token/:test),
                 exits.service.ts (exits workers report, online workers, `verdict()`: is an exit left for a site), pacing.service.ts (ledger / bench, host rules, gap + in-flight per (exit IP, site)),
                 fleet.controller.ts (GET /v1/fleet, /v1/hosts/:site), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
-src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim → run → post result with retries, lease renewal), exits.ts (the exit list, public-IP echo checks), http-engine.ts (fetch, classification),
-                browsers.ts (puppeteer-real-browser pool by (exit, headless), own Xvfb, idle close, kill by PID), browser-engine.ts (the browser job pipeline)
+src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim → run → post result with retries, lease renewal, exit_dead probe), exits.ts (EXITS_FILE parser, routes: SOCKS5 / HTTP proxy dispatchers, per-exit IP echo checks, down / up), http-engine.ts (fetch, classification),
+                browsers.ts (puppeteer-real-browser pool by (exit, headless), MAX_BROWSERS LRU, contexts per (UA, cookie set) + cookie jars, own Xvfb, idle close, kill by PID), browser-engine.ts (the browser job pipeline)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
-                helpers/api.ts (hub + keys + request helpers), helpers/fleet.ts (IP echo, workers with their own IP, fleet polling, stub claims with exits), helpers/proxy.ts (502 fault proxy), helpers/stack.ts (hub + worker + sites; `worker()` adds more; checks no Chromium / Xvfb is left), helpers/exam.ts (a stub worker that sits the exam by hand: earns every label without Chromium),
+                helpers/api.ts (hub + keys + request helpers), helpers/fleet.ts (IP echo, workers with their own IP, fleet polling, stub claims with exits), helpers/proxy.ts (502 fault proxy), helpers/shims.ts (local SOCKS5 / HTTP-auth proxies that connect out from their own 127.0.0.<n>; `startPeerEcho` in fleet.ts answers that address: one IP per exit), helpers/stack.ts (hub + worker + sites; `worker()` adds more; checks no Chromium / Xvfb is left), helpers/exam.ts (a stub worker that sits the exam by hand: earns every label without Chromium),
                 helpers/procs.ts (/proc: a worker's browsers, Xvfb, display), fixtures/site.ts (local fixture site, incl. JS / challenge / hang pages),
                 bench/ (timing benchmarks, run alone after the rest), browser/ (`*.chromium.ts`: every Chromium test, one process, run alone before the benchmarks), qa/ (QA's regression .test.mjs, run by npm test)
 ```
@@ -99,6 +99,10 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
   `test/helpers/exam.ts` (`passExam`, `sitExam`). A browser job (headless false by default) needs `headful`: stubs claiming it send `['browser', 'headful']`. Jobs nobody can run fail `no_capable_worker`
   at submit once some worker is online and none holds the labels; a test that needs such a job to stay queued first makes a worker that holds the label and is busy (a claim with `free: 0`).
   A running exam's pages exist only until it is graded. The exam's jobs go out in one claim beyond `free`, skip pacing and the ledger, and carry `exam_origin` (the worker's SSRF guard lets that host through for that job).
+- Proxy exits (slice 07): a worker's exits come from `EXITS_FILE` (always plus `direct`); tests use `test/helpers/shims.ts` shims and `startPeerEcho` as `EXIT_IP_URL`
+  (a proxy exit whose echo fails is down, so a closed-port echo is only for direct-only workers). Chromium never proxies loopback unless `--proxy-bypass-list=<-loopback>` (the launch adds it),
+  and can't authenticate SOCKS5. `proxy:<pool>` labels are derived from live exits (never stored, never declared). A job's `proxy` is the queue's `via:` label (not a worker label). Browser jobs
+  run in one context per (UA, cookie set): fixture `/cf?key=` is a Cloudflare-style check that sets `cf_clearance`. Fleet shows `down: true` only on a down exit (QA tests assert the exit's key set).
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

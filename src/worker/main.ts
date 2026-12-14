@@ -3,7 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseAllowHosts } from '../contract/index.js';
 import { closeAll } from './browsers.js';
-import { startExitChecks } from './exits.js';
+import { loadExits, startExitChecks } from './exits.js';
 import { runLoop } from './loop.js';
 
 //========== VARIABLES ==========
@@ -17,6 +17,7 @@ const SLOTS = Number(process.env.SLOTS || 1);
 const POLL_MS = Number(process.env.POLL_MS || 500);
 const EXIT_IP_URL = process.env.EXIT_IP_URL || 'https://1.1.1.1/cdn-cgi/trace';
 const EXIT_CHECK_MS = Number(process.env.EXIT_CHECK_MS || 1_800_000);
+const EXITS_FILE = process.env.EXITS_FILE || '';
 const EXIT_IP_TIMEOUT_MS = Number(process.env.EXIT_IP_TIMEOUT_MS || 3000);
 const VERSION = process.env.WORKER_VERSION || (JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')) as { version: string }).version; // WORKER_VERSION: tests (a new version means a new exam)
 
@@ -58,6 +59,13 @@ const stop = () => void closeAll().finally(() => process.exit(0));
 process.on('SIGTERM', stop);
 process.on('SIGINT', stop);
 
+if (EXITS_FILE) {
+  try {
+    loadExits(EXITS_FILE);
+  } catch (e) {
+    die((e as Error).message);
+  }
+}
 await startExitChecks(EXIT_IP_URL, EXIT_CHECK_MS, EXIT_IP_TIMEOUT_MS, (m) => console.log(new Date().toISOString(), m));
 console.log(`worker ${WORKER_NAME} ready (slots=${SLOTS}, hub=${HUB_URL})`);
 await runLoop({ hubUrl: HUB_URL, key: WORKER_KEY, name: WORKER_NAME, slots: SLOTS, pollMs: POLL_MS, allowHosts: parseAllowHosts(), version: VERSION });

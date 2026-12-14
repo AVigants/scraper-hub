@@ -1,6 +1,7 @@
 //========== IMPORTS ==========
 import { type JobSpec, validateUrl } from '../contract/index.js';
 import { type Page, openTab, recycle, releaseTab, type Tab } from './browsers.js';
+import type { Route } from './exits.js';
 import { classify, CHALLENGE, type EngineResult } from './http-engine.js';
 
 //========== VARIABLES ==========
@@ -11,7 +12,6 @@ const SELECTOR_POLL_MS = 100;
 const REREAD_MS = 1000; // a 403/503 without markers may be an interstitial that has not painted yet
 const SETTLE_MS = 200; // domcontentloaded races client-side redirects: give one that started a moment to begin
 const EXTRAS_BOUND_MS = 3000;
-const EXIT = 'direct'; // slice 07 adds proxy exits
 
 // (exit, site) pairs whose challenge beat the solver. shortcut: in memory, gone on restart, cleared when one is solved.
 const UNSOLVED = new Set<string>();
@@ -76,22 +76,22 @@ async function evalScript(cdp: Cdp, expression: string): Promise<unknown> {
 }
 
 //========== MAIN ==========
-export async function runBrowser(spec: JobSpec, allowHosts: string[]): Promise<EngineResult> {
+export async function runBrowser(spec: JobSpec, allowHosts: string[], route: Route): Promise<EngineResult> {
   const t0 = performance.now();
   const ms = () => Math.max(1, Math.ceil(performance.now() - t0));
   const out: EngineResult = {
     outcome: 'ok', http_status: null, final_url: null, scraped_at: new Date().toISOString(), error: null, data: null, warnings: [],
     timings: { queue_ms: 0, nav_ms: 0, challenge_ms: 0, script_ms: 0, total_ms: 0 },
   };
-  // shortcut: only the first URL is SSRF-checked; redirects inside the browser are not (the http engine checks every hop). Intercept navigation requests when callers are not trusted.
+  // The first URL here; every later navigation and redirect hop is checked in the tab (see pipeline).
   const check = await validateUrl(spec.url, allowHosts);
   if (!check.ok) return { ...out, outcome: 'refused', error: `Refused by worker: ${check.error}`, final_url: spec.url, timings: { ...out.timings, total_ms: ms() } };
 
   const b = spec.browser!;
   let tab: Tab | undefined;
   try {
-    tab = await openTab(EXIT, b.headless);
-    await pipeline(tab.page, spec, out);
+    tab = await openTab(route, b.headless, { userAgent: b.user_agent, cookies: spec.request.cookies });
+    await pipeline(tab.page, spec, out, route, allowHosts);
   } catch (e) {
     const err = e as Error;
     if (err instanceof Done) Object.assign(out, { outcome: err.outcome, error: err.message });
@@ -102,20 +102,16 @@ export async function runBrowser(spec: JobSpec, allowHosts: string[]): Promise<E
       if (out.outcome === 'worker_error' && tab && DEAD.test(err.message)) await recycle(tab).catch(() => {});
     }
   } finally {
-    if (tab) {
-      // the browser's cookie jar is shared by later jobs: take back the cookies this job brought (earned ones stay, slice 07 scopes them)
-      const brought = spec.request.cookies.map((c) => ({ name: c.name, ...(c.domain ? { domain: c.domain, path: c.path } : { url: spec.url }) }));
-      if (brought.length) await within(tab.page.deleteCookie(...brought), EXTRAS_BOUND_MS, () => new Error('deleteCookie')).catch(() => {});
-      await releaseTab(tab);
-    }
+    if (tab) await releaseTab(tab); // the context (per UA and cookie set) keeps the cookies, and the worker keeps them in its jar
   }
   out.timings.total_ms = ms();
   return out;
 }
 
-async function pipeline(page: Page, spec: JobSpec, out: EngineResult) {
+async function pipeline(page: Page, spec: JobSpec, out: EngineResult, route: Route, allowHosts: string[]) {
   const b = spec.browser!;
-  const site = `${EXIT}|${new URL(spec.url).host}`;
+  const site = `${route.exit.name}|${new URL(spec.url).host}`;
+  let refused: string | null = null; // a navigation (main frame) the SSRF guard turned down
   const consoleLog: { type: string; text: string }[] = [];
   let navStatus: number | null = null;
   let navHeaders: Record<string, string> = {};
@@ -139,10 +135,21 @@ async function pipeline(page: Page, spec: JobSpec, out: EngineResult) {
       Object.defineProperty(navigator, 'languages', { get: () => [l, l.split('-')[0]] });
     }, b.locale);
   }
-  if (b.block.length) {
-    await page.setRequestInterception(true);
-    page.on('request', (req) => void (b.block.includes(req.resourceType() as never) ? req.abort() : req.continue()).catch(() => {}));
-  }
+  // Every document request, redirect hops included, gets the http engine's SSRF check (DNS can answer differently than at submit, and a page may redirect anywhere).
+  // A refused main-frame navigation fails the job `refused`; a refused sub-frame is only not loaded. Other requests: the job's `block` list.
+  await page.setRequestInterception(true);
+  page.on('request', (req) => {
+    void (async () => {
+      if (req.isNavigationRequest()) {
+        const check = await validateUrl(req.url(), allowHosts);
+        if (!check.ok) {
+          if (req.frame() === page.mainFrame()) refused ??= `${req.url()}: ${check.error}`;
+          return req.abort('blockedbyclient');
+        }
+      }
+      return b.block.includes(req.resourceType() as never) ? req.abort() : req.continue();
+    })().catch(() => {});
+  });
   if (spec.return.includes('console')) {
     // rebrowser never calls Runtime.enable (it is a bot signal), so page.on('console') stays silent: own session, only for jobs that ask
     const cdp = await page.createCDPSession();
@@ -163,10 +170,12 @@ async function pipeline(page: Page, spec: JobSpec, out: EngineResult) {
   } catch (e) {
     const m = (e as Error).message;
     // superseded by a client-side redirect: the target page is what we want
+    if (refused) throw new Done('refused', `Refused by worker: ${refused}`);
     if (!(/net::ERR_ABORTED/.test(m) || GONE.test(m)) || page.url() === 'about:blank') throw e;
   }
   out.timings.nav_ms = Math.ceil(performance.now() - navStart);
   await sleep(SETTLE_MS);
+  if (refused) throw new Done('refused', `Refused by worker: ${refused}`); // goto itself finished, then a client-side redirect to a refused address
 
   let html = await retryGone(page, () => page.content());
   let status = navStatus ?? 200;

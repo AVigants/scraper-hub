@@ -8,7 +8,8 @@ export const JS_MARKER = 'SHUB-JS-4e2b81'; // only ever in the DOM a script buil
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 
 // `inflight` / `peak`: requests held open by /slow right now and the most at once (tabs in flight).
-export type Site = { url: string; port: number; requests: string[]; times: number[]; stats: { inflight: number; peak: number }; close: () => Promise<void> };
+// `cf`: /cf bot checks served and cleared.
+export type Site = { url: string; port: number; requests: string[]; times: number[]; stats: { inflight: number; peak: number }; cf: { challenged: number; cleared: number }; close: () => Promise<void> };
 
 // Local fixture site (port 0). `requests` logs "METHOD /path?query" for every request it sees; `times` the Date.now() of each, same order.
 export async function startSite(host = '127.0.0.1'): Promise<Site> {
@@ -19,6 +20,8 @@ export async function startSite(host = '127.0.0.1'): Promise<Site> {
   const slowSeen = new Map<string, number>();
   const clearAt = new Map<string, number>();
   const stats = { inflight: 0, peak: 0 };
+  const cf = { challenged: 0, cleared: 0 };
+  const cfFirst = new Map<string, number>();
   const html = (res: ServerResponse, body: string, status = 200) => res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' }).end(body);
 
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -60,6 +63,20 @@ export async function startSite(host = '127.0.0.1'): Promise<Site> {
       if (Date.now() - clearAt.get(key)! >= 4000) return html(res, `<html><body><h1>${MARKER} cleared</h1></body></html>`);
       return html(res, `${CHALLENGE_HTML.replace('</body>', '<script>setTimeout(() => location.reload(), 4000)</script></body>')}`, Number(u.searchParams.get('status') ?? 200));
     }
+    // A Cloudflare-style check per ?key=: it shows the bot check (a page that reloads itself) for 1.5 s after the key's first hit, then answers the real page with a
+    // cf_clearance cookie; a request that carries that cookie gets the real page at once. The cookie is what the exit tests carry between jobs.
+    if (p === '/cf') {
+      const k = u.searchParams.get('key') ?? '';
+      const page = `<html><body><h1>${MARKER} cf ok</h1></body></html>`;
+      if ((req.headers.cookie ?? '').split(/;\s*/).includes(`cf_clearance=ok-${k}`)) return html(res, page);
+      if (!cfFirst.has(k)) cfFirst.set(k, Date.now());
+      if (Date.now() - cfFirst.get(k)! >= 1500) {
+        cf.cleared++;
+        return void res.writeHead(200, { 'content-type': 'text/html', 'set-cookie': `cf_clearance=ok-${k}; Path=/; Max-Age=3600` }).end(page);
+      }
+      cf.challenged++;
+      return html(res, CHALLENGE_HTML.replace('</body>', '<script>setTimeout(() => location.reload(), 500)</script></body>'));
+    }
     // a 503 whose body has no bot-check marker yet: the interstitial paints after 0.5 s and the real page replaces it at 2.5 s
     if (p === '/late-challenge') return html(res, `<html><body>loading<script>
       setTimeout(() => { document.body.textContent = 'Just a moment...' }, 500);
@@ -73,6 +90,7 @@ export async function startSite(host = '127.0.0.1'): Promise<Site> {
     if (p === '/challenge') return html(res, CHALLENGE_HTML, Number(u.searchParams.get('status') ?? 200));
     m = p.match(/^\/redirect\/(\d+)$/);
     if (m) return res.writeHead(302, { location: Number(m[1]) > 1 ? `/redirect/${Number(m[1]) - 1}` : '/static' }).end();
+    if (p === '/js-redirect-to') return html(res, `<html><body>moving<script>location.replace(${JSON.stringify(u.searchParams.get('to'))})</script></body></html>`);
     if (p === '/redirect-to') return res.writeHead(302, { location: u.searchParams.get('to')! }).end();
     if (p === '/echo') return res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'seen=1; Path=/', 'x-fixture': 'yes' }).end(JSON.stringify(req.headers));
     if (p === '/big') {
@@ -91,6 +109,7 @@ export async function startSite(host = '127.0.0.1'): Promise<Site> {
     requests,
     times,
     stats,
+    cf,
     close: () =>
       new Promise((resolve) => {
         timers.forEach(clearTimeout);

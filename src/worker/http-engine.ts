@@ -1,5 +1,7 @@
 //========== IMPORTS ==========
+import { fetch as undiciFetch } from 'undici';
 import { type JobSpec, validateUrl, type WorkerResult } from '../contract/index.js';
+import type { Route } from './exits.js';
 
 //========== VARIABLES ==========
 // A 200 that is really a block page: the body decides, not the status (Cloudflare serves challenges as 200, 403 and 503).
@@ -48,7 +50,7 @@ const is407 = (e: Error & { cause?: { code?: string; message?: string; stack?: s
 //========== MAIN ==========
 // The http engine: native fetch, redirects followed by hand so every hop gets the SSRF re-check.
 // shortcut: the body is read whole into memory (no size cap); add one when the browser engine lands.
-export async function runHttp(spec: JobSpec, allowHosts: string[]): Promise<EngineResult> {
+export async function runHttp(spec: JobSpec, allowHosts: string[], route?: Route): Promise<EngineResult> {
   const t0 = performance.now();
   const signal = AbortSignal.timeout(spec.wait.timeout_ms);
   const elapsed = () => Math.max(1, Math.ceil(performance.now() - t0));
@@ -65,7 +67,8 @@ export async function runHttp(spec: JobSpec, allowHosts: string[]): Promise<Engi
     for (let hop = 0; ; hop++) {
       const check = await validateUrl(url.href, allowHosts);
       if (!check.ok) return fail('refused', `Refused by worker: ${check.error}`, url.href);
-      res = await fetch(url, { headers, redirect: 'manual', signal });
+      // a proxy exit goes through undici's own fetch (a dispatcher from another undici than node's fetch gave `fetch failed`)
+      res = route?.dispatcher ? ((await undiciFetch(url, { headers, redirect: 'manual', signal, dispatcher: route.dispatcher })) as unknown as Response) : await fetch(url, { headers, redirect: 'manual', signal });
       const location = res.headers.get('location');
       if (!REDIRECTS.has(res.status) || !location) break;
       await res.body?.cancel();

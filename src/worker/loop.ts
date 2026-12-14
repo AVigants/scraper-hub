@@ -2,7 +2,7 @@
 import { gzipSync } from 'node:zlib';
 import { ClaimResponse, JobSpec, type WorkerResult } from '../contract/index.js';
 import { runBrowser } from './browser-engine.js';
-import { EXITS, exitsChanged } from './exits.js';
+import { EXITS, exitsChanged, probeExit, routeOf } from './exits.js';
 import { type EngineResult, runHttp } from './http-engine.js';
 
 //========== VARIABLES ==========
@@ -47,15 +47,18 @@ async function postResult(cfg: Cfg, result: WorkerResult) {
 }
 
 // examOrigin: set by the hub on an exam job only; its host is let through the SSRF guard for this one job (a normal job to it is refused).
-async function runJob(cfg: Cfg, attemptId: string, rawSpec: unknown, examOrigin?: string): Promise<void> {
+async function runJob(cfg: Cfg, attemptId: string, rawSpec: unknown, exitName?: string, examOrigin?: string): Promise<void> {
+  const route = routeOf(exitName);
   let out: EngineResult;
   try {
     const spec = JobSpec.parse(rawSpec);
     const allow = examOrigin ? [...cfg.allowHosts, new URL(examOrigin).hostname.replace(/^\[|\]$/g, '')] : cfg.allowHosts;
-    out = spec.engine === 'http' ? await runHttp(spec, allow) : await runBrowser(spec, allow);
+    out = spec.engine === 'http' ? await runHttp(spec, allow, route) : await runBrowser(spec, allow, route);
   } catch (e) {
     out = { outcome: 'worker_error', http_status: null, final_url: null, scraped_at: new Date().toISOString(), error: (e as Error).message, data: null, warnings: [], timings: { queue_ms: 0, nav_ms: 0, challenge_ms: 0, script_ms: 0, total_ms: 0 } };
   }
+  // A network failure through a proxy exit may be the exit, not the site: if its IP echo fails too, the exit is down (it is reported at once) and the hub re-runs the job elsewhere for free.
+  if (out.outcome === 'network' && route.url && !(await probeExit(route))) out = { ...out, outcome: 'worker_error', error: `exit_dead: ${route.exit.name}` };
   await postResult(cfg, { attempt_id: attemptId, ...out });
 }
 
@@ -88,11 +91,11 @@ export async function runLoop(cfg: Cfg): Promise<never> {
         if (!res.ok) throw new Error(`claim: HTTP ${res.status} ${await res.text()}`);
         const claim = ClaimResponse.parse(await res.json());
         leaseMs = claim.lease_ms;
-        for (const { attempt_id, job, exam_origin } of claim.jobs) {
+        for (const { attempt_id, job, exit, exam_origin } of claim.jobs) {
           active.add(attempt_id);
           started++;
           log(`start ${job.id} (attempt ${attempt_id})`);
-          void runJob(cfg, attempt_id, job.spec, exam_origin).finally(() => active.delete(attempt_id));
+          void runJob(cfg, attempt_id, job.spec, exit?.name, exam_origin).finally(() => active.delete(attempt_id));
         }
       }
       failures = 0;

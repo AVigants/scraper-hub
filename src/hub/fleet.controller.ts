@@ -2,7 +2,7 @@ import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Pu
 import { ApiBearerAuth } from '@nestjs/swagger';
 import { HostRule, site } from '../contract/index.js';
 import { Db } from './db.js';
-import { Exits } from './exits.service.js';
+import { Exits, proxyLabels } from './exits.service.js';
 import { Pacing } from './pacing.service.js';
 import { Queues } from './queues.service.js';
 
@@ -35,11 +35,12 @@ export class FleetController {
       (this.db.prepare("SELECT a.worker_id AS id, COUNT(*) AS c FROM jobs j JOIN attempts a ON a.id = j.attempt_id WHERE j.status = 'running' GROUP BY a.worker_id").all() as { id: number; c: number }[]).map((r) => [r.id, r.c]),
     );
     const workers = (this.db.prepare('SELECT id, name, labels, version, last_seen, exam_at, exam_token FROM workers ORDER BY id').all() as { id: number; name: string; labels: string; version: string | null; last_seen: string | null; exam_at: string | null; exam_token: string | null }[]).map((w) => {
-      const exits = (this.db.prepare('SELECT name, pool, country, public_ip FROM exits WHERE worker_id = ? ORDER BY name').all(w.id) as { name: string; pool: string; country: string | null; public_ip: string | null }[]).map((e) => {
+      const rows = this.db.prepare('SELECT name, pool, country, public_ip, up FROM exits WHERE worker_id = ? ORDER BY name').all(w.id) as { name: string; pool: string; country: string | null; public_ip: string | null; up: number }[];
+      const exits = rows.map(({ up, ...e }) => {
         const ip = e.public_ip ?? `worker${w.id}:${e.name}`;
-        return { ...e, benched: benched.filter(([i]) => i === ip).map(([, s, until]) => ({ site: s, until: new Date(until).toISOString() })) };
+        return { ...e, ...(!up && { down: true }), benched: benched.filter(([i]) => i === ip).map(([, s, until]) => ({ site: s, until: new Date(until).toISOString() })) };
       });
-      return { name: w.name, labels: JSON.parse(w.labels) as string[], version: w.version, last_seen: w.last_seen, exam_at: w.exam_at, examining: !!w.exam_token, online: online.has(w.id), in_flight: inFlight.get(w.id) ?? 0, exits };
+      return { name: w.name, labels: [...(JSON.parse(w.labels) as string[]), ...proxyLabels(rows.map((r) => ({ ...r, up: !!r.up })))].sort(), version: w.version, last_seen: w.last_seen, exam_at: w.exam_at, examining: !!w.exam_token, online: online.has(w.id), in_flight: inFlight.get(w.id) ?? 0, exits };
     });
     return { workers, queues: this.queues.depth() };
   }

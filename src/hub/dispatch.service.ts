@@ -4,7 +4,7 @@ import { config } from './config.js';
 import { Db } from './db.js';
 import { Executions } from './executions.service.js';
 import { EXAM_SITE, ExamService, pinned } from './exam.service.js';
-import { Exits, type Slot } from './exits.service.js';
+import { Exits, matches, proxyLabels, type Slot } from './exits.service.js';
 import { writeExtras } from './extras.js';
 import { Pacing } from './pacing.service.js';
 import { labelsOf, Queues } from './queues.service.js';
@@ -28,6 +28,8 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   private readonly waiters = new Set<Waiter>(); // held claims
   private wake?: NodeJS.Timeout;
   private closing = false;
+  private seq = 0;
+  private readonly lastUse = new Map<string, number>(); // `${worker}:${exit}` → when it last got a job: `any` and a pool rotate over their exits
   // shortcut: a queued job barred from every online exit (its retry waits for an IP that is gone) and a queued job on a benched site
   // wait for their deadline or the bench's end; only new jobs and retries fail at once.
   // Jobs that were blocked on an exit IP: the IPs their retries must avoid (rebuilt from the attempts at boot).
@@ -96,17 +98,18 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
   private take(w: Claimer): Claimed {
     if (w.free <= 0) return [];
     w.wakeAt = Infinity;
-    w.labels = new Set([...this.workers.labels(w.worker.id), pinned(w.worker.id)]); // read again on every look: an exam may have changed them while the claim was held
+    w.labels = new Set([...this.workers.labels(w.worker.id), ...proxyLabels(w.exits), pinned(w.worker.id)]); // read again on every look: an exam may have changed them while the claim was held
     return [...this.takeFrom(w, EXAM_JOBS_MAX, ['exam']), ...this.takeFrom(w, w.free, ['priority', 'bulk'])];
   }
 
   private takeFrom(w: Claimer, n: number, lanes: string[]): Claimed {
     const now = Date.now();
     const picked = this.queues.take<Slot[], { slot: Slot; spec?: string; exam?: string }>(w.labels, n, {
-      open: (s) => {
+      open: (s, via) => {
         if (s.startsWith(EXAM_SITE)) return w.exits.filter((e) => e.name === 'direct').slice(0, 1);
         const open: Slot[] = [];
         for (const e of w.exits) {
+          if (!matches(e, via)) continue;
           const at = this.pacing.opensAt(e.ip, s, now);
           if (at <= now) open.push(e);
           else if (at < Infinity) w.wakeAt = Math.min(w.wakeAt, at);
@@ -116,12 +119,14 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
       pick: (open, id) => {
         const tried = this.tried.get(id);
         const ok = tried ? open.filter((e) => !tried.has(e.ip)) : open;
-        return ok.length ? { slot: ok[0] } : undefined;
+        const used = (e: Slot) => this.lastUse.get(`${w.worker.id}:${e.name}`) ?? 0;
+        return ok.length ? { slot: ok.reduce((a, b) => (used(b) < used(a) ? b : a)) } : undefined;
       },
       commit: (id, p, s) => {
         const row = this.db.prepare('SELECT spec, exam FROM jobs WHERE id = ?').get(id) as { spec: string; exam: string | null } | undefined;
         if (!row) return; // gone (retention): nothing to start
         p.spec = row.spec;
+        this.lastUse.set(`${w.worker.id}:${p.slot.name}`, ++this.seq);
         // shortcut: pacing is enforced here, so the site sees a request up to the worker's hand-off jitter (60-120 ms under load) short of the gap; upgrade if a target ever needs exact spacing (worker-side start_after)
         if (row.exam) p.exam = row.exam;
         else this.pacing.start(p.slot.ip, s, now, (JSON.parse(row.spec) as JobSpec).pacing.gap_ms);
@@ -138,7 +143,7 @@ export class DispatchService implements OnModuleInit, OnModuleDestroy {
         this.db.prepare('INSERT INTO attempts (id, job_id, n, worker_id, started_at, exit_name, exit_ip) VALUES (?, ?, ?, ?, ?, ?, ?)').run(attemptId, id, n, w.worker.id, at, p.slot.name, p.slot.ip);
         this.db.prepare("UPDATE jobs SET status = 'running', attempt_id = ?, lease_until = ? WHERE id = ?").run(attemptId, this.leaseUntil(), id);
         this.exec.mirror(id, 'queued', 'running');
-        const { ip: _ip, ...exit } = p.slot;
+        const { ip: _ip, up: _up, ...exit } = p.slot;
         const spec = JSON.parse(p.spec) as JobSpec;
         jobs.push({ attempt_id: attemptId, job: { id, spec }, exit, ...(p.exam && { exam_origin: new URL(spec.url).origin }) });
       }

@@ -1,17 +1,22 @@
 //========== IMPORTS ==========
 import { spawn, type ChildProcess } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { accessSync, constants, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
 // shortcut: types come from prb's own dependency (rebrowser-puppeteer-core), not a direct one; add it to package.json if prb stops pulling it in
-import type { Browser, Page } from 'rebrowser-puppeteer-core';
+import type { Browser, BrowserContext, Cookie, Page } from 'rebrowser-puppeteer-core';
+import type { Route } from './exits.js';
 
 //========== VARIABLES ==========
 export type { Page };
 const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/chromium-browser';
 const BROWSER_IDLE_MS = Number(process.env.BROWSER_IDLE_MS) || 300_000;
+const MAX_BROWSERS = Number(process.env.MAX_BROWSERS) || 4; // past this the least recently used browser closes
+const MAX_SESSIONS = 20; // contexts per browser; past this an idle one closes (its cookies are in JARS)
+const MAX_JARS = 1000;
 // a hung CDP call (renderer stuck mid-job) otherwise blocks for puppeteer's 180 s default
 const PROTOCOL_TIMEOUT_MS = Number(process.env.PROTOCOL_TIMEOUT_MS) || 30_000;
 // a launch takes seconds: past this it fails (worker_error) and its Chromium is killed
@@ -42,11 +47,17 @@ const CHROME_FLAGS = [
 ];
 
 type Launched = { browser: Browser; profile: string };
-type Entry = { key: string; launching: Promise<Launched>; launched?: Launched; open: number; timer?: NodeJS.Timeout };
-export type Tab = { page: Page; entry: Entry };
+type Session = { context: Promise<BrowserContext>; open: number }; // one browser context per (user agent, cookie set)
+type Entry = { key: string; route: Route; launching: Promise<Launched>; launched?: Launched; open: number; used: number; timer?: NodeJS.Timeout; sessions: Map<string, Session> };
+export type Tab = { page: Page; entry: Entry; session: Session; jar: string };
+export type Who = { userAgent: string | null; cookies: object[] }; // what a job's cookies and UA say about which context it belongs in
 
 // shortcut: a worker that is SIGKILLed (not SIGTERMed) leaves its Chromium and Xvfb behind; a process supervisor or container removes them
 const POOL = new Map<string, Entry>(); // `${exit}|${headless}` → browser
+let USE_SEQ = 0;
+// Cookies per (exit, exit IP, UA, cookie set), kept in worker memory after every job: a browser that closes (idle, least recently used, crashed) loses nothing, and the next one restores them.
+// Cloudflare's clearance is bound to IP + UA, hence the key. shortcut: gone when the worker restarts; at most MAX_JARS sets, the oldest dropped first.
+const JARS = new Map<string, Cookie[]>();
 let closing = false;
 let XVFB: ChildProcess | null = null;
 let XVFB_DISPLAY: Promise<string> | null = null;
@@ -138,7 +149,6 @@ function profilePids(profile: string): number[] {
   return [...found];
 }
 
-// shortcut: crashpad handlers (--database outside the profile) outlive a SIGTERM during launch by ~11 s and exit on their own; slice 07 moves the crash dir into the profile or disables the crash reporter
 // SIGKILL the whole tree and wait until it is gone (a bounded wait: SIGKILL cannot be refused, but reaping takes a moment under load).
 async function killProfile(profile: string) {
   for (let i = 0; i < KILL_TRIES; i++) {
@@ -178,7 +188,9 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
       ignoreAllFlags: true,
       disableXvfb: true,
       turnstile: true,
-      args: [...CHROME_FLAGS, ...(headless ? ['--headless=new'] : ['--ozone-platform=x11'])],
+      // The crash dir inside the profile: the crashpad handlers then carry the profile in their command line and die with it (the default dir is ~/.config/chromium, outside the kill).
+      // A proxy: Chromium never proxies loopback unless told to (the tests' fixture sites, and any proxy test, are on 127.0.0.x). Chromium can't authenticate SOCKS5: HTTP proxies get page.authenticate.
+      args: [...CHROME_FLAGS, `--crash-dumps-dir=${join(profile, 'Crashpad')}`, ...(entry.route.chromeArg ? [entry.route.chromeArg, '--proxy-bypass-list=<-loopback>'] : []), ...(headless ? ['--headless=new'] : ['--ozone-platform=x11'])],
       customConfig: {
         chromePath: CHROME_PATH,
         userDataDir: profile,
@@ -207,7 +219,7 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
 
 // Graceful close, then SIGKILL whatever is left (Chromium kept running after close() returned, and the caller's exit orphaned it).
 async function shut(entry: Entry) {
-  POOL.delete(entry.key);
+  if (POOL.get(entry.key) === entry) POOL.delete(entry.key);
   clearTimeout(entry.timer);
   const launched = await entry.launching.catch(() => null); // never close mid-launch: that orphaned Chromium
   if (!launched) return;
@@ -222,46 +234,100 @@ function armIdle(entry: Entry) {
 }
 
 //========== MAIN ==========
-async function openOnce(exit: string, headless: boolean): Promise<Tab> {
+const sessionKey = (w: Who) => `${w.userAgent ?? ''}\0${createHash('sha1').update(JSON.stringify(w.cookies.map((c) => JSON.stringify(c)).sort())).digest('hex')}`;
+
+// Past MAX_BROWSERS the least recently used browser closes (an idle one before a busy one: a busy one's job is re-run by the hub for free).
+async function makeRoom() {
+  while (POOL.size >= MAX_BROWSERS) {
+    const all = [...POOL.values()];
+    const pool = all.some((e) => e.open === 0) ? all.filter((e) => e.open === 0) : all;
+    await shut(pool.reduce((a, b) => (b.used < a.used ? b : a)));
+  }
+}
+
+// The context for (UA, cookie set) in this browser; a new one starts from the jar kept for it, so a browser that closed in between loses nothing.
+function sessionIn(entry: Entry, browser: Browser, key: string, jar: string): Session {
+  let session = entry.sessions.get(key);
+  if (session) entry.sessions.delete(key); // re-added below: the map is in least-recently-used order
+  else {
+    const idle = entry.sessions.size >= MAX_SESSIONS ? [...entry.sessions].find(([, s]) => s.open === 0) : undefined;
+    if (idle) (entry.sessions.delete(idle[0]), void bounded(idle[1].context.then((c) => c.close()), CLOSE_BOUND_MS));
+    session = {
+      context: (async () => {
+        const context = await browser.createBrowserContext();
+        const cookies = JARS.get(jar);
+        if (cookies?.length) await context.setCookie(...cookies);
+        return context;
+      })(),
+      open: 0,
+    };
+  }
+  entry.sessions.set(key, session);
+  session.open++;
+  return session;
+}
+
+async function openOnce(route: Route, headless: boolean, who: Who): Promise<Tab> {
   if (closing) throw new Error('worker is shutting down');
-  const key = `${exit}|${headless}`;
+  const key = `${route.exit.name}|${headless}`;
   let entry = POOL.get(key);
   if (!entry) {
-    const fresh: Entry = { key, open: 0, launching: null as unknown as Promise<Launched> };
+    await makeRoom();
+    entry = POOL.get(key); // another job may have launched it while we made room
+  }
+  if (!entry) {
+    const fresh: Entry = { key, route, open: 0, used: 0, sessions: new Map(), launching: null as unknown as Promise<Launched> };
     fresh.launching = launch(fresh, headless).then((l) => (fresh.launched = l));
     fresh.launching.catch(() => POOL.get(key) === fresh && POOL.delete(key));
     POOL.set(key, (entry = fresh));
   }
   entry.open++;
+  entry.used = ++USE_SEQ;
   clearTimeout(entry.timer);
+  const sk = sessionKey(who);
+  const jar = `${route.exit.name}|${route.exit.public_ip}|${sk}`;
+  let session: Session | undefined;
   try {
     const { browser } = await entry.launching;
+    session = sessionIn(entry, browser, sk, jar);
     // a fresh tab per job; the browser's first tab is never touched (closing a wedged first tab killed the whole browser)
-    return { page: await browser.newPage(), entry };
+    const page = await (await session.context).newPage();
+    if (route.auth) await page.authenticate(route.auth);
+    return { page, entry, session, jar };
   } catch (e) {
     entry.open--;
+    if (session) session.open--;
     throw e;
   }
 }
 
 // A cached browser can be half-dead (one Chromium process killed: CDP socket open, no 'disconnected', newPage fails):
 // recycle it and relaunch once.
-export async function openTab(exit: string, headless: boolean): Promise<Tab> {
+export async function openTab(route: Route, headless: boolean, who: Who): Promise<Tab> {
   try {
-    return await openOnce(exit, headless);
+    return await openOnce(route, headless, who);
   } catch (e) {
-    const entry = POOL.get(`${exit}|${headless}`);
+    const entry = POOL.get(`${route.exit.name}|${headless}`);
     if (!entry || closing) throw e;
     await shut(entry);
-    return openOnce(exit, headless);
+    return openOnce(route, headless, who);
   }
 }
 
+// The job's cookies go to the jar first (the browser may close any time after), then the tab closes.
 // A tab with a timed-out navigation never settles its CDP calls: bound the close, never wait for it.
-// shortcut: a tab whose renderer is stuck (infinite loop) outlives the bound until its browser closes; slice 07 may recycle the browser then
-export async function releaseTab({ page, entry }: Tab) {
+// shortcut: a tab whose renderer is stuck (infinite loop) outlives the bound until its browser closes
+export async function releaseTab({ page, entry, session, jar }: Tab) {
+  const cookies = await Promise.race([session.context.then((c) => c.cookies()).catch(() => null), sleep(RELEASE_BOUND_MS).then(() => null)]);
+  if (cookies) {
+    JARS.delete(jar); // re-added last: the oldest jar is the first key
+    JARS.set(jar, cookies);
+    if (JARS.size > MAX_JARS) JARS.delete(JARS.keys().next().value!);
+  }
   await bounded(page.close(), RELEASE_BOUND_MS);
+  session.open = Math.max(0, session.open - 1);
   entry.open = Math.max(0, entry.open - 1);
+  entry.used = ++USE_SEQ;
   armIdle(entry);
 }
 

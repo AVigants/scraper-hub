@@ -143,14 +143,15 @@ export class JobsService {
     const j = this.own(client, id);
     const attempts = (
       this.db
-        .prepare('SELECT a.n, a.outcome, a.started_at, a.finished_at, a.exit_name, a.exit_ip, w.name AS worker FROM attempts a LEFT JOIN workers w ON w.id = a.worker_id WHERE a.job_id = ? ORDER BY a.n')
-        .all(j.joined_to ?? j.id) as { n: number; outcome: string | null; started_at: string; finished_at: string | null; worker: string | null; exit_name: string | null; exit_ip: string | null }[]
+        .prepare('SELECT a.n, a.outcome, a.started_at, a.finished_at, a.exit_name, a.exit_ip, a.error, w.name AS worker FROM attempts a LEFT JOIN workers w ON w.id = a.worker_id WHERE a.job_id = ? ORDER BY a.n')
+        .all(j.joined_to ?? j.id) as { n: number; outcome: string | null; started_at: string; finished_at: string | null; worker: string | null; exit_name: string | null; exit_ip: string | null; error: string | null }[]
     ).map((a) => ({
       n: a.n,
       worker: a.worker,
       exit: a.exit_name,
       exit_ip: a.exit_ip,
       outcome: a.outcome,
+      error: a.error,
       took_ms: a.finished_at ? Date.parse(a.finished_at) - Date.parse(a.started_at) : null,
     }));
     return { ...this.view(j), spec: JSON.parse(j.spec) as JobSpec, attempts };

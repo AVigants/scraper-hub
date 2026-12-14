@@ -17,6 +17,13 @@ export async function startEcho(ip: string, style: 'trace' | 'bare' = 'trace'): 
   };
 }
 
+// An IP echo that says the address the request came from: behind a shim that connects out from 127.0.0.<n> (bindIp) every exit shows its own IP.
+export async function startPeerEcho(): Promise<Echo> {
+  const server = createServer((req, res) => res.writeHead(200, { 'content-type': 'text/plain' }).end(`ip=${req.socket.remoteAddress!.replace('::ffff:', '')}\n`));
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, set: () => {}, close: () => new Promise((resolve) => (server.close(() => resolve()), server.closeAllConnections())) };
+}
+
 export const exitOf = (ip: string | null, name = 'direct') => ({ name, pool: 'direct', country: null, public_ip: ip });
 
 // A real worker with its own key and its own IP echo; `ip` is what the echo says.

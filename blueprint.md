@@ -1,6 +1,6 @@
 # ScraperHub v1 — Blueprint
 
-Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00 to 06 (see `CLAUDE.md`). The alpha (`../scraperhub`,
+Status 2026-12-13: design agreed in discussion with Arthur. Built so far: slices 00 to 07 (see `CLAUDE.md`). The alpha (`../scraperhub`,
 `../scraperhub-worker`, live on the Pi) stays untouched until its callers move.
 
 ## What it is
@@ -239,7 +239,7 @@ safe. Result bodies are gzip-encoded.
 Built (slice 05):
 - Worker: `EXIT_IP_URL` (default `https://1.1.1.1/cdn-cgi/trace`; the body is an `ip=` line or a bare IP), `EXIT_CHECK_MS` (1800000),
   `EXIT_IP_TIMEOUT_MS` (3000). The first check runs before the worker says "ready", so the first claim carries the IP; a failed check keeps
-  the last known IP (none = the exit stays private to its worker). Only `direct` until slice 07.
+  the last known IP (none = the exit stays private to its worker). One IP echo per exit, through that exit (slice 07).
 - Hub knobs: `BENCH_MS` (3600000), `ONLINE_MS` (120000: a worker counts as online while its last request is that recent), `MAX_PARALLEL`
   (1: the `max_parallel` of a site with no host rule; tests of earlier slices that run many jobs of one fixture site raise it).
 - Ledger: `ok` resets the streak; `blocked` adds one; the 3rd bench the IP on that site and the streak restarts at 0 (after the bench it takes 3 more).
@@ -291,6 +291,31 @@ Built (slice 05):
 - `http` engine: native fetch through the exit (serp-api's SOCKS5 undici dispatcher), same headers, cookies, UA and classification.
   A target's 407 is `blocked`: node's fetch throws on it, so the engine recognises that error's shape (see its `shortcut:` note). Redirects are followed by hand (max 10) with the SSRF re-check on every hop, so a redirect into private space ends `refused`; a cross-origin hop drops `cookie` and `authorization`.
 
+Built (slice 07, proxy exits):
+- **Exits file** (`EXITS_FILE`, one exit per line; unset = `direct` only): `direct`, `socks5://host:port`, `http://user:pass@host:port` (also `https://`, `socks5h://`), each with an optional
+  `pool[:country]` before it (`mullvad:se socks5://10.64.0.1:1080`); `#` comments; an engines list after the exit (serp-api's `direct ddg,brave`) is accepted and ignored. Without a tag a
+  `*.mullvad.net` relay is pool `mullvad` (country = the name's first two letters), anything else pool `proxy`; `direct` takes no tag. An exit's name is serp-api's id (the relay name without
+  its Mullvad suffixes, else `host:port`) and must be unique. Every bad line is named with its number and the worker exits at once. `../serp-api/scripts/mullvad-pool.js` output loads as is.
+  A file with no `direct` line still gets one: the exam runs on it and the hub's exit choice treats it like any other exit (shortcut: to keep the box's own IP out of `any`, tag jobs with a pool).
+  A `socks5://` line with a login is refused: Chromium cannot authenticate SOCKS5, so an exit that needs auth is an `http://` one (`page.authenticate`).
+- **`http` engine** through an exit: undici's `fetch` with serp-api's hand-rolled SOCKS5 `Agent` (hostname sent to the exit: socks5h) or `ProxyAgent` (HTTP proxies, auth from the URL). Direct jobs keep node's `fetch`.
+- **Browsers** are keyed by (exit, headless): `--proxy-server`, `--proxy-bypass-list=<-loopback>` (Chromium never proxies loopback otherwise), `page.authenticate` for HTTP proxy auth. `MAX_BROWSERS` (4):
+  a new browser past it closes the least recently used one first (an idle one before a busy one; a busy one's job is a free `worker_error` re-run). Idle close per browser (`BROWSER_IDLE_MS`).
+- **Contexts**: one browser context per (user agent, cookie set), where a cookie set = the job's whole `request.cookies` (names, values, domains); at most 20 per browser (an idle one closes past that). After every job the
+  context's cookies are copied into a worker-memory jar keyed (exit, exit IP, UA, cookie set) (at most 1000 jars, oldest dropped); a new context starts from its jar, so a browser that idled out,
+  was evicted or crashed loses nothing, and a Cloudflare clearance earned on an exit is carried to the next job with the same UA there. Cookies a job brings stay in their own context (they are no longer
+  deleted after the job: no other set can see them). puppeteer-real-browser's patches hold in these contexts (`--disable-blink-features=AutomationControlled` is browser-wide, the turnstile solver hooks every
+  new target): the fallback "a browser per (exit, headless, UA)" was not needed.
+- **Browser SSRF**: every document request (main frame and sub-frames, each redirect hop and client-side redirect) goes through `validateUrl` in request interception; a refused main-frame navigation ends the job `refused`.
+- **Dead exits**: the worker checks every exit's public IP through that exit at start and every `EXIT_CHECK_MS`; a proxy exit whose echo fails is `up: false` in the next claim (sent at once: a change drops the held claim)
+  and the hub stops choosing it until a check finds it up (fleet: `down: true` on the exit, only when down). A job that ends `network` through a proxy exit is probed the same way: if the exit is dead the job ends
+  `worker_error: exit_dead: <exit>` (the hub re-queues it for free, `attempts[].error` shows it) instead of being counted against the site. A direct exit that fails its check keeps its last IP (the echo itself may be down).
+- **Pool selection** (hub): the job's `proxy` becomes labels: `proxy:<pool>` (a pool, with or without country) the worker must hold, and `via:<proxy>` (any exit-restriction; not a worker label) that the queue key carries,
+  so `open(site, via)` only offers exits that are up and in the pool (`direct` = pool `direct`; country matched case-insensitively). Among the open exits the least recently used one gets the job (`any` and a pool rotate).
+  `proxy:<pool>` is earned, not declared: it is derived from the exits a worker reports, one per pool that has a live exit (the IP echo answered through it), shown in the fleet's labels. A job whose pool
+  has no live exit anywhere fails `no_capable_worker` at submit; one already queued waits for the pool to come back or its deadline (shortcut).
+- Test knobs: `EXITS_FILE`, `MAX_BROWSERS`, `EXIT_CHECK_MS`; `crash-dumps-dir` is inside the browser's profile (the crashpad handlers die with the profile's process tree).
+
 ## Exam, labels, enrollment
 
 - Labels v1: `http`, `browser`, `headful`, `proxy:<pool>`. Later: `cf_challenge`, `turnstile` (they need a public Cloudflare zone).
@@ -311,7 +336,7 @@ Built (slice 05):
   shared IPs), 72 h revocation, generated names.
 
 Built (slice 06):
-- **Labels** are `http`, `browser`, `headful` (`proxy:<pool>` comes with slice 07); the `labels` a worker sends in its claim are ignored (kept in the
+- **Labels** are `http`, `browser`, `headful` (`proxy:<pool>` is derived from live proxy exits, slice 07); the `labels` a worker sends in its claim are ignored (kept in the
   message, unused). A job needs its engine, `headful` when `engine: browser` and `browser.headless` is false (the default), and its `requires`.
 - **The exam** (`exam.service.ts`, pages at `GET /exam/:token/:test`, no key, only while that exam runs): 8 ordinary jobs in lane `exam`, `max_age_s: 0`,
   `retry.count: 0`, pinned to one worker by the label `worker:<id>` and to its `direct` exit, outside pacing and the ledger (site `exam:<token>:<test>`),
@@ -480,6 +505,6 @@ From Ducky:
 
 ## Open — verify during build
 
-- Do puppeteer-real-browser's patches hold in non-default browser contexts? If not, context-per-UA becomes browser-per-UA.
+- Do puppeteer-real-browser's patches hold in non-default browser contexts? Yes (slice 07, tested): `navigator.webdriver` is false and the fake challenge is solved.
 - Browser churn with many exits: the hub may need to prefer exits the worker reports as warm.
 - Chromium can't authenticate SOCKS5 proxies. Mullvad's need none; a paid provider may need an HTTP proxy with `page.authenticate`.

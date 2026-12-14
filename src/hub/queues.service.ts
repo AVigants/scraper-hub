@@ -1,14 +1,17 @@
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { type JobSpec, site as siteOf } from '../contract/index.js';
 import { Db } from './db.js';
+import { viaOf } from './exits.service.js';
 
 export const LANES = ['exam', 'priority', 'bulk'] as const;
 
-// Labels a job needs: its engine, `headful` for a browser that is not headless, and its own `requires` (slice 07 adds proxy:<pool>).
-export const labelsOf = (spec: Pick<JobSpec, 'engine' | 'requires' | 'browser'>) => [...new Set([spec.engine, ...(spec.engine === 'browser' && spec.browser?.headless === false ? ['headful'] : []), ...spec.requires])].sort();
+// Labels a job needs: its engine, `headful` for a browser that is not headless, `proxy:<pool>` for a pool, and its own `requires`.
+// `via:<proxy>` is not a label a worker holds: it says which of the worker's exits may run the job (any = no entry).
+export const labelsOf = (spec: Pick<JobSpec, 'engine' | 'requires' | 'browser' | 'proxy'>) =>
+  [...new Set([spec.engine, ...(spec.engine === 'browser' && spec.browser?.headless === false ? ['headful'] : []), ...(spec.proxy === 'any' ? [] : [`via:${spec.proxy}`]), ...(spec.proxy === 'any' || spec.proxy === 'direct' ? [] : [`proxy:${spec.proxy.split(':')[0]}`]), ...spec.requires])].sort();
 
 // One FIFO per (lane, site, labels): claim looks at each queue's head once, never at the jobs behind it.
-type Q = { ids: string[]; head: number; live: number; labels: string[]; lane: string; key: string; site: string };
+type Q = { ids: string[]; head: number; live: number; labels: string[]; lane: string; key: string; site: string; via: string };
 const SCAN = 16; // live jobs looked at per queue per pick (a retry may be barred from this worker's exits; the ones behind it are not)
 
 // In-memory state rebuilt from SQLite at boot: the queued jobs by (lane, site), plus the wake-ups for jobs finishing.
@@ -38,7 +41,7 @@ export class Queues implements OnModuleDestroy {
     const key = `${site}\0${labels.join(',')}`;
     const queues = this.lanes.get(lane)!;
     let q = queues.get(key);
-    if (!q) queues.set(key, (q = { ids: [], head: 0, live: 0, labels, lane, key, site }));
+    if (!q) queues.set(key, (q = { ids: [], head: 0, live: 0, labels, lane, key, site, via: viaOf(labels) }));
     let lo = q.head;
     if (q.ids.length && id < q.ids[q.ids.length - 1]) {
       let hi = q.ids.length;
@@ -73,20 +76,20 @@ export class Queues implements OnModuleDestroy {
   }
 
   // Up to n jobs for a worker holding `labels`: lanes in order, inside a lane the queue whose first acceptable job is oldest.
-  // `open(site)` says whether the worker has an exit that may start on the site now (once per queue: a gated site costs one check, however
+  // `open(site, via)` says whether the worker has an exit (in the job's pool, `via`) that may start on the site now (once per queue: a gated site costs one check, however
   // many jobs wait); `pick(x, id)` chooses the exit for one job (it may refuse: a retry barred from this worker's IPs; no I/O: it runs for
   // many queues per claim); `commit(id, p, site)` reserves it, for the one job that is taken.
   // shortcut: scans every queue of the lane per pick (O(sites), not O(jobs)); keep a heap by head if sites reach the tens of thousands.
-  take<X, P>(labels: ReadonlySet<string>, n: number, gate: { open: (site: string) => X | undefined; pick: (x: X, id: string) => P | undefined; commit: (id: string, p: P, site: string) => void }, lanes: readonly string[] = LANES): { id: string; p: P }[] {
+  take<X, P>(labels: ReadonlySet<string>, n: number, gate: { open: (site: string, via: string) => X | undefined; pick: (x: X, id: string) => P | undefined; commit: (id: string, p: P, site: string) => void }, lanes: readonly string[] = LANES): { id: string; p: P }[] {
     const out: { id: string; p: P }[] = [];
     while (out.length < n) {
       let best: { q: Q; id: string; p: P } | undefined;
       for (const lane of lanes) {
         for (const q of this.lanes.get(lane)!.values()) {
-          if (!q.labels.every((l) => labels.has(l))) continue;
+          if (!q.labels.every((l) => l.startsWith('via:') || labels.has(l))) continue;
           const first = this.peek(q);
           if (first === undefined || (best && first >= best.id)) continue; // nothing here can beat what we have
-          const x = gate.open(q.site);
+          const x = gate.open(q.site, q.via);
           if (x === undefined) continue;
           for (let i = q.head, seen = 0; i < q.ids.length && seen < SCAN; i++) {
             const id = q.ids[i];
