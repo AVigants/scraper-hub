@@ -15,6 +15,8 @@ rm -rf dist  # a stale dist/ keeps renamed or deleted tests running under the gl
 npm run build 9>&-
 for ((i = 1; i <= ${REPEAT:-1}; i++)); do
   echo "gate: test run $i/${REPEAT:-1}"
-  FLEET_LOCK_HELD=1 RUN_TIMEOUT_S=${GATE_TIMEOUT_S:-600} bash "$RUN" npm test 9>&-
+  for STAGE in test:main test:browser test:bench; do  # one run.sh (600 s cap) per stage: the whole suite outgrew one
+    FLEET_LOCK_HELD=1 RUN_TIMEOUT_S=${GATE_TIMEOUT_S:-600} bash "$RUN" npm run -s $STAGE 9>&-
+  done
 done
 echo "gate: GREEN"
