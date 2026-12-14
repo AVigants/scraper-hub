@@ -37,20 +37,22 @@ Paid residential providers (exits stay pluggable), named sessions.
 
 > Arthur, 2026-12-14: no LIVE run yet. The slice merges with its `LIVE=1` ACs written but skipped; they run in one LIVE
 > pass at the very end, on Arthur's go. QA: a skipped LIVE AC is not a FAIL; check the test exists and skips cleanly.
+Every wait has a deadline (board/README.md "Time limits"): a test waits at most the time named here and fails at once
+when a worker or hub it depends on has exited.
 - **AC-07.1** The exits file loads `direct`, socks5, http with auth, and pool/country tags; a bad line fails startup
-  with its line number; fleet shows each exit with its IP.
+  with its line number; fleet shows each exit with its IP within 5 s of the worker's first claim.
 - **AC-07.2** Browser jobs with `proxy: "<pool>"` go only through that pool (the shim logs the connection); `direct`
-  never uses a proxy; `any` spreads over all exits.
-- **AC-07.3** `http` jobs go through SOCKS and HTTP-auth proxies.
+  never uses a proxy; `any` spreads over all exits. 9 jobs done within 30 s.
+- **AC-07.3** `http` jobs go through SOCKS and HTTP-auth proxies (each done within 5 s).
 - **AC-07.4** Jobs over 3 exits → 3 browsers; `MAX_BROWSERS=2` → the least recently used closes when a third is
-  needed; each closes after its idle time.
+  needed; each closes within its idle time + 2 s.
 - **AC-07.5** On one exit and site, a cookie set for UA1 is not sent with UA2; the same UA carries it to the next
   job; jobs with different `request.cookies` sets don't see each other's cookies.
 - **AC-07.6** A cookie earned by passing the fake challenge survives the browser idling out; the next job with the
   same (exit, UA) isn't challenged again.
-- **AC-07.7** Kill a shim → its jobs end `worker_error: exit_dead` and finish on another exit; fleet shows the exit
-  down; restart the shim → the exit is back after the next check.
-- **AC-07.8** `proxy:<pool>` is earned only when the IP echo works through that exit.
+- **AC-07.7** Kill a shim → its jobs end `worker_error: exit_dead` and finish on another exit within 15 s; fleet shows the exit
+  down within 2 s; restart the shim → the exit is back within 2 × `EXIT_CHECK_MS` + 1 s.
+- **AC-07.8** `proxy:<pool>` is earned only when the IP echo works through that exit (graded within 15 s).
 - **AC-07.9** puppeteer-real-browser's patches hold in non-default contexts (`navigator.webdriver` false, the fake
   challenge solvable), or the fallback (a browser per (exit, headless, UA)) is in place, documented in the blueprint,
   and tested.
