@@ -17,8 +17,8 @@
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | merged | 1 | QA r1 pass, tag slice-05 |
 | 05b | Host stability (GPU off, AC-03.4) | worker + tests | 05 | merged | 1 | QA r1 pass, tag slice-05b |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | merged | 1 | QA r1 pass, tag slice-06 |
-| 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
-| 08 | BigQuery logger | ops | 05 | dev r1 | 1 | REPEAT=3 green e342a4e; now: rebase on 06 + exam jobs via Outbox, then QA; LIVE skipped |
+| 07 | Proxy exits, browser pool, contexts | worker | 06 | dev r1 | 1 | LIVE test needs Arthur |
+| 08 | BigQuery logger | ops | 05 | dev r1 | 1 | rebased on 06 at 5dd7c02 (exam rows: lane+client `exam`); gate hit the 600 s cap → gate split per stage (8651455); rebase + REPEAT=3 |
 | 09 | MCP + Swagger | hub | 06 | todo | | |
 | 10 | Chaos + 24 h soak | all | 07, 08, 09 | todo | | LIVE soak needs Arthur |
 

@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "tsc",
-    "test": "tsc && node --test --test-concurrency=3 --test-timeout=60000 --test-force-exit \"dist/test/**/*.test.js\" \"test/qa/**/*.test.mjs\" && node --test --test-timeout=60000 --test-force-exit dist/test/browser/*.chromium.js && node --test --test-timeout=60000 --test-force-exit dist/test/bench/*.bench.js",
+    "test": "tsc && npm run test:main && npm run test:browser && npm run test:bench",
+    "test:main": "node --test --test-concurrency=3 --test-timeout=60000 --test-force-exit \"dist/test/**/*.test.js\" \"test/qa/**/*.test.mjs\"",
+    "test:browser": "node --test --test-timeout=60000 --test-force-exit dist/test/browser/*.chromium.js",
+    "test:bench": "node --test --test-timeout=60000 --test-force-exit dist/test/bench/*.bench.js",
     "gate": "bash scripts/gate.sh",
     "hub": "tsc && node --env-file-if-exists=.env dist/src/hub/main.js",
     "worker": "tsc && node --env-file-if-exists=.env dist/src/worker/main.js",
