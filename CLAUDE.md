@@ -118,3 +118,4 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
 
 ### 2026-12-14
 - Slice 05 merged (QA r1 pass): exits + public IP, ledger/benches per (IP, site), pacing gap + max_parallel, host rules, fleet, retries, no_capable_worker at submit, 407 → blocked. Test knobs MAX_PARALLEL / BENCH_MS / EXIT_IP_URL. 275 + 23 Chromium + 1 bench on main, REPEAT=2 green. Watch: test/qa/03 lanes AC-03.4 flaked once under QA's load (2048 ms vs 1500).
+- Slice 05b merged (QA r1 pass): Chromium launched with `--disable-gpu` (nouveau GPU timeouts from Chromium: 2.29 M kernel lines in 5.5 h → 0; Arthur's own desktop apps still write ~2.6 k per gate), AC-03.4 lanes test deterministic, site-side pacing checks allow 150 ms hand-off jitter (shortcut in dispatcher). Finish hook now keeps full gate output (.claude/state/gate-last-<agent>.log). 275 + 23 + 1 on main, REPEAT=2 green.

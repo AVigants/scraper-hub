@@ -1,6 +1,6 @@
 # Status
 
-▶ Resumed 2026-12-14. First 05b (GPU off + AC-03.4 deterministic), then 06 and 08 rebase on it and finish.
+▶ 05b merged; 06 and 08 resume on top of it.
 
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
 
@@ -15,7 +15,7 @@
 | 03b | Test stability (test-only) | tests | 03 | merged | 1 | QA r1 pass, tag slice-03b |
 | 04 | Cache + dedup | hub | 03 | merged | 2 | QA r2 pass, tag slice-04; lead fixed AC-04.9 QA test race |
 | 05 | Exit IPs, ledger, pacing, retries | hub + worker | 02, 03 | merged | 1 | QA r1 pass, tag slice-05 |
-| 05b | Host stability (GPU off, AC-03.4) | worker + tests | 05 | qa r1 | 1 | gate green 7b5e632; GPU off (0 nouveau lines), pacing tolerance 150 ms |
+| 05b | Host stability (GPU off, AC-03.4) | worker + tests | 05 | merged | 1 | QA r1 pass, tag slice-05b |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | dev r1 | 1 | paused at a0f1a84 (fixed key-CLI busy_timeout race); REPEAT=3 not yet green, run-2 stalls blamed on host GPU |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | todo | | LIVE test needs Arthur |
 | 08 | BigQuery logger | ops | 05 | dev r1 | 1 | paused at c575e48: built, final gate not confirmed (AC-08.6 chromium after TTL change unseen); LIVE skipped; merge after 06 conflicts db/workers/dispatch, exam jobs must log via Outbox |
