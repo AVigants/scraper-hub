@@ -221,8 +221,9 @@ test('AC-00.7 concurrent hubs on port 0 do not clash (even with 3060 busy elsewh
 
 test('AC-00.8 plumbing: npm test script covers dist tests and test/qa mjs', () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.scripts.test, /test\/qa\/\*\*\/\*\.test\.mjs/);
-  assert.match(pkg.scripts.test, /dist\/test\/\*\*\/\*\.test\.js/);
+  assert.match(pkg.scripts.test, /npm run test:main/);
+  assert.match(pkg.scripts["test:main"], /test\/qa\/\*\*\/\*\.test\.mjs/);
+  assert.match(pkg.scripts["test:main"], /dist\/test\/\*\*\/\*\.test\.js/);
   assert.equal(pkg.scripts.gate, 'bash scripts/gate.sh');
   for (const s of ['build', 'hub', 'worker', 'key']) assert.ok(pkg.scripts[s], s);
 });
