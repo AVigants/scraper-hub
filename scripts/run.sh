@@ -19,7 +19,7 @@ trap 'systemctl --user kill -s KILL "$U" 2>/dev/null; systemctl --user reset-fai
 trap 'exit 143' TERM INT HUP
 # the inner bash reads the peak while the cgroup still exists
 systemd-run --user --scope --quiet --unit="$U" -p CPUQuota=500% -p CPUWeight=20 -p MemoryMax=8G -p MemorySwapMax=0 \
-  -p RuntimeMaxSec=$((S + 30)) timeout -k 10 "$S" bash -c '"$@"; R=$?
+  -p RuntimeMaxSec=$((S + 30)) systemd-inhibit --what=sleep:idle --who=scraperhub --why="test run" timeout -k 10 "$S" bash -c '"$@"; R=$?
   read -r P < "/sys/fs/cgroup$(cut -d: -f3- /proc/self/cgroup)/memory.peak" && echo "run: peak memory $((P >> 20)) MB of 8192"
   exit $R' run "$@" 9>&- &
 wait $! && RC=0 || RC=$?
