@@ -54,3 +54,12 @@ export async function until(cond: () => boolean, ms = 30_000, step = 50) {
     await new Promise((r) => setTimeout(r, step));
   }
 }
+
+// A process with a DRM node (/dev/dri/*) open: Chromium's GPU path, which stalls this host's nouveau driver.
+export const holdsDri = (pid: number) => {
+  try {
+    return readdirSync(`/proc/${pid}/fd`).some((fd) => readlinkSync(`/proc/${pid}/fd/${fd}`).startsWith('/dev/dri/'));
+  } catch {
+    return false; // exited, or not ours to read
+  }
+};

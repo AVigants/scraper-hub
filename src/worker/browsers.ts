@@ -35,6 +35,8 @@ const CHROME_FLAGS = [
   '--disable-renderer-backgrounding', '--disable-background-timer-throttling', '--disable-ipc-flooding-protection',
   '--password-store=basic', '--use-mock-keychain', '--force-fieldtrials=*BackgroundTracing/default/', '--disable-hang-monitor',
   '--disable-prompt-on-repost', '--disable-domain-reliability', '--propagate-iph-for-testing',
+  // Fedora's chromium wrapper adds --enable-gpu-rasterization --ignore-gpu-blocklist: the GPU process then opens /dev/dri and stalls the host's nouveau driver (tens of seconds). Software rendering on Xvfb.
+  '--disable-gpu',
   // a desktop-sized window; mobile jobs emulate their viewport per tab
   '--window-size=1366,1000',
 ];

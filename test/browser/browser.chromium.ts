@@ -192,18 +192,25 @@ test('AC-02.8 a never-loading page → timeout within timeout_ms + 2 s, and the 
   assert.ok(Date.now() - t1 < 5000, `next took ${Date.now() - t1}`);
 });
 
-test('AC-02.13 navigator.webdriver is false in pages; launch args: AutomationControlled off, never --no-sandbox', async () => {
+test('AC-02.13 / AC-05b.1-2 navigator.webdriver is false in pages; launch args: AutomationControlled off, GPU off, never --no-sandbox; no process holds /dev/dri', async () => {
   const s = await t.site();
   const c = await setup();
   const r = await job({ url: s.url + uniq('/static'), script: 'navigator.webdriver' });
   assert.equal(r.result.data, false);
+  const hl = await job({ url: s.url + uniq('/static'), browser: { headless: true }, script: 'navigator.webdriver' }); // jobs are headful by default: cover both
+  assert.equal(hl.result.data, false);
   const { browsersOf } = await import('../helpers/procs.js');
   const mains = browsersOf(c.worker.pid);
-  assert.ok(mains.length >= 1);
+  assert.ok(mains.length >= 2, 'headful and headless browsers');
   for (const m of mains) {
     assert.ok(m.cmd.includes('--disable-blink-features=AutomationControlled'), m.cmd);
     assert.ok(!m.cmd.includes('--no-sandbox'), m.cmd);
+    assert.ok(m.cmd.split(' ').includes('--disable-gpu'), m.cmd); // AC-05b.2: Fedora's wrapper would drive the nouveau GPU
   }
+  // AC-05b.1: no process of the browser tree (GPU process, renderers, ...) has a DRM render node open
+  const { descendants, holdsDri } = await import('../helpers/procs.js');
+  const holders = descendants(c.worker.pid).filter((p) => holdsDri(p.pid));
+  assert.deepEqual(holders.map((p) => p.cmd.slice(0, 120)), []);
 });
 
 test('AC-02.14 extras appear only when requested', async () => {
