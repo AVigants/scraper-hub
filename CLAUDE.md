@@ -82,6 +82,8 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
 - Browser worker: never rely on `DISPLAY` / `WAYLAND_DISPLAY` (the worker starts its own Xvfb and strips Wayland from Chromium's env); a test
   that SIGKILLs a worker leaves its Chromium + Xvfb behind: stop workers with SIGTERM. `/proc/<chromium>/environ` is unreadable (Chromium
   rewrites it); find Chromium by `--user-data-dir=` (profiles live in the worker's `TMPDIR`).
+- Chromium always launches with `--disable-gpu`: Fedora's chromium wrapper adds `--enable-gpu-rasterization --ignore-gpu-blocklist`, so the GPU process opened
+  `/dev/dri` on the nouveau card and stalled the whole host for ~39 s (millions of `nouveau` kernel lines). Software rendering on Xvfb is fine. Tests check the flag and that no browser process holds `/dev/dri`.
 - Browser launch: chrome-launcher polls DevTools ~25 s and ignores a Chromium that already died, so `launch()` also watches `<profile>/chrome.pid`
   (dead → fail at once) and a `LAUNCH_TIMEOUT_MS` deadline. Test stacks (`makeStack`) set `ctx.dead`: `waitFor` fails naming the worker's exit
   instead of waiting out its own timeout. A test that runs a launch-failure case sets `LAUNCH_TIMEOUT_MS` low and a `{ timeout }` ≤ 3× its measured time.

@@ -433,6 +433,7 @@ From the alpha:
 - Closing a browser mid-launch orphaned Chromium → await the launch first.
 - A 403/503 without challenge markers → one short re-read before judging.
 - `--no-sandbox` raises Chrome's infobar = a free bot signal. Never.
+- `--disable-gpu` always (slice 05b): on a host with a flaky GPU driver (fedora, nouveau) Chromium's GPU process stalls the whole machine; the worker renders in software, headful on Xvfb included.
 - Containers: docker's default seccomp kills Chromium's sandbox (`SECCOMP=unconfined` knob; podman is fine);
   `--shm-size` ≈ 256 MB per slot; SELinux `:Z` on mounts; `podman build --format docker` keeps HEALTHCHECK;
   no user knobs in Dockerfile `ENV` (they silently beat `.env`).
