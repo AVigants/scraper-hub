@@ -72,7 +72,7 @@ test('AC-05.10 only pacing-gated jobs queued: at most 2 claims per gap opening (
   
   for (const c of counts) assert.ok(c <= 2, `claims per gap window (start to start): ${counts}`);
   assert.equal(startsAt.length, 4);
-  for (const g of gaps(startsAt)) assert.ok(g >= GAP - 50);
+  for (const g of gaps(startsAt)) assert.ok(g >= GAP - 150); // measured at the site: the worker hand-off jitters up to ~120 ms
 });
 
 test('407 from the target is blocked (not network), http_status 407', { timeout: 5000 }, async (t) => {
