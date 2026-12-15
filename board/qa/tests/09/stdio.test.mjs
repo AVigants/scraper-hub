@@ -96,12 +96,12 @@ test('stdio: no CLIENT_KEY -> exits non-zero with a message on stderr, stdout em
   t.after(() => c.client.close());
   const r = await c.client.callTool({ name: 'fleet', arguments: {} });
   assert.equal(r.isError, true);
-  assert.equal(text(r).http_status, 401);
+  assert.equal(text(r).http_status ?? text(r).statusCode, 401, r.content[0].text);
   // a worker key is refused the same way
   const wk = mkKey(hub, 'worker', 'ww');
   const c2 = await connect(process.execPath, [STDIO], { ...envFor({ HUB_URL: hub.url, CLIENT_KEY: wk }), PATH: process.env.PATH }, undefined);
   t.after(() => c2.client.close());
   const r2 = await c2.client.callTool({ name: 'fleet', arguments: {} });
   assert.equal(r2.isError, true);
-  assert.ok([401, 403].includes(text(r2).http_status), r2.content[0].text);
+  assert.ok([401, 403].includes(text(r2).http_status ?? text(r2).statusCode), r2.content[0].text);
 });

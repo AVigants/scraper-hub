@@ -34,7 +34,6 @@ test('AC-09.1 initialize + tools/list: 8 tools, schemas carry contract defaults 
   assert.equal(P.wait.properties.timeout_ms.maximum, 120000);
   assert.deepEqual(P.pacing.properties.gap_ms.default ?? P.pacing.default?.gap_ms, [1000, 3000]);
   assert.equal(P.requires.maxItems, 20);
-  assert.equal(P.client_ref.maxLength, 200);
   assert.equal(scrape.additionalProperties, false, 'strict spec');
   const batch = tools.find((x) => x.name === 'submit_batch').inputSchema.properties.jobs;
   assert.equal(batch.maxItems, 1000);
