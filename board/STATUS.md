@@ -1,6 +1,6 @@
 # Status
 
-▶ 2026-12-15: after the power loss and a 26 min suspend (run.sh now blocks suspend). 08 in QA; 07 dev on crashpad.
+▶ 2026-12-15: 08 merged. 09 in QA; 07 dev on crashpad. 10 after 07 + 09.
 
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
 
@@ -18,7 +18,7 @@
 | 05b | Host stability (GPU off, AC-03.4) | worker + tests | 05 | merged | 1 | QA r1 pass, tag slice-05b |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | merged | 1 | QA r1 pass, tag slice-06 |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | dev r1 | 1 | c9612d8 gate red (lead run): test/qa/02 spawnguard x6, crashpad AC-02.12; dev fixing; LIVE skipped |
-| 08 | BigQuery logger | ops | 05 | dev r2 | 2 | QA r1 PASS on bdc5264; dev: shortcut comment (flush stops on one failing table) + slack for bq.test.ts limits, then merge; LIVE skipped |
+| 08 | BigQuery logger | ops | 05 | merged | 1 | QA r1 pass, tag slice-08; LIVE AC-08.11 deferred to the end |
 | 09 | MCP + Swagger | hub | 06 | qa r1 | 1 | dev gate green efb5d14; MCP SDK dep added |
 | 10 | Chaos + 24 h soak | all | 07, 08, 09 | todo | | LIVE soak needs Arthur |
 
