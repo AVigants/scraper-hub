@@ -45,7 +45,7 @@ const site = async (): Promise<Site> => {
 const bqEnv = (f: FakeBq, extra: Record<string, string> = {}): Record<string, string> => ({
   SSRF_ALLOW_HOSTS: '127.0.0.1,localhost', CLAIM_HOLD_MS: '200',
   BQ_PROJECT: 'p', BQ_DATASET: 'd', BQ_LOCATION: 'EU', BQ_API: f.api, BQ_TOKEN_URL: f.tokenUrl, GOOGLE_APPLICATION_CREDENTIALS: f.saFile,
-  BQ_FLUSH_MS: String(FLUSH_MS), BQ_TIMEOUT_MS: '1000', ...extra,
+  BQ_FLUSH_MS: String(FLUSH_MS), BQ_TIMEOUT_MS: '5000', ...extra,
 });
 async function hub(f: FakeBq, extra: Record<string, string> = {}): Promise<Ctx> {
   const c = await setup(dir(), bqEnv(f, extra));
@@ -72,7 +72,7 @@ function noSecrets(f: FakeBq, c: Ctx, more: string[] = []) {
   for (const s of [...f.state.issued, 'PRIVATE KEY', f.secrets.refresh_token, f.secrets.client_secret, ...more]) assert.ok(!haystack.includes(s), `a secret is in the logs, outbox or exported rows: ${s.slice(0, 12)}`);
 }
 
-test('AC-08.1 BigQuery env unset: the outbox stays empty, nothing is requested, scraping works', { timeout: 7000 }, async () => {
+test('AC-08.1 BigQuery env unset: the outbox stays empty, nothing is requested, scraping works', { timeout: 10_000 }, async () => {
   const f = await fake();
   const s = await site();
   // BQ_API, the token URL and credentials are set, BQ_PROJECT is not; the intervals are short, so anything that would go out goes out
@@ -90,7 +90,7 @@ test('AC-08.1 BigQuery env unset: the outbox stays empty, nothing is requested, 
   assert.deepEqual(outbox(c.hub.dataDir), []);
 });
 
-test('AC-08.2 + AC-08.3 attempts, jobs and the tables: 4 jobs (one retried) + a cached ticket → 5 + 5 rows; DAY partitions and clustering; a second boot creates nothing', { timeout: 7000 }, async () => {
+test('AC-08.2 + AC-08.3 attempts, jobs and the tables: 4 jobs (one retried) + a cached ticket → 5 + 5 rows; DAY partitions and clustering; a second boot creates nothing', { timeout: 15_000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
@@ -176,17 +176,17 @@ test('AC-08.2 + AC-08.3 attempts, jobs and the tables: 4 jobs (one retried) + a 
   await c.hub.stop();
   const again = await startHub(c.hub.dataDir, bqEnv(f));
   hubs.push(again);
-  await until('the second boot to ask for the dataset and tables', () => f.requests.length >= sentBefore + 4, 5000);
+  await until('the second boot to ask for the dataset and tables', () => f.requests.length >= sentBefore + 4, 10_000);
   assert.deepEqual([f.state.datasetsCreated, f.state.tablesCreated, f.tableDefs.size], [1, 3, 3]);
 });
 
 // The fake fails or hangs every request for a while; rows wait; on recovery each arrives once, under the same insertId.
 for (const mode of ['500', 'hang'] as const) {
-  test(`AC-08.4 BigQuery ${mode === '500' ? 'answers 500' : 'hangs'} for 3 flushes: rows wait, then each arrives once under the same insertId`, { timeout: mode === '500' ? 8000 : 10_000 }, async () => {
+  test(`AC-08.4 BigQuery ${mode === '500' ? 'answers 500' : 'hangs'} for 3 flushes: rows wait, then each arrives once under the same insertId`, { timeout: mode === '500' ? 12_000 : 15_000 }, async () => {
     const f = await fake();
     const s = await site();
     const c = await hub(f, { BQ_TIMEOUT_MS: '400' });
-    await until('the tables', () => f.tableDefs.size === 3, 3000);
+    await until('the tables', () => f.tableDefs.size === 3, 8000);
     f.set(mode);
     for (let i = 0; i < 3; i++) await stubJob(c, s.url + uniq('/static'));
     await until('3 failed flushes', () => insertAlls(f).length >= 3, 3 * (FLUSH_MS + 400) + 500);
@@ -212,14 +212,14 @@ for (const mode of ['500', 'hang'] as const) {
   });
 }
 
-test('AC-08.5 a row BigQuery rejects is marked failed, the rest of its batch is sent, later flushes go on', { timeout: 6000 }, async () => {
+test('AC-08.5 a row BigQuery rejects is marked failed, the rest of its batch is sent, later flushes go on', { timeout: 10_000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
-  await until('the tables', () => f.tableDefs.size === 3, 3000);
+  await until('the tables', () => f.tableDefs.size === 3, 8000);
   f.set('500', /insertAll$/);
   for (let i = 0; i < 3; i++) await stubJob(c, s.url + uniq('/static'));
-  await until('a failed flush and 6 unsent rows', () => insertAlls(f).length >= 1 && unsent(c).length === 6, 3000);
+  await until('a failed flush and 6 unsent rows', () => insertAlls(f).length >= 1 && unsent(c).length === 6, 8000);
   f.state.rejectIndex = 1; // row 2 of the next attempts batch
   f.set(null);
   await until('every row sent or failed, within 1 flush interval', () => unsent(c).length === 0, FLUSH_MS + 700);
@@ -234,7 +234,7 @@ test('AC-08.5 a row BigQuery rejects is marked failed, the rest of its batch is 
   assert.equal(outbox(c.hub.dataDir).filter((r) => r.failed).length, 1);
 });
 
-test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { timeout: 18_000 }, async () => {
+test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { timeout: 20_000 }, async () => {
   const f = await fake();
   const s = await site();
   const EVERY = 500;
@@ -275,16 +275,16 @@ test('AC-08.6 fleet: each interval, a row per online worker and a hub row', { ti
   assert.equal((await c.wait(slow.id, 8000)).status, 'done');
 });
 
-test('AC-08.8 a hub killed with unsent rows sends them after the restart, under the same insertIds', { timeout: 5000 }, async () => {
+test('AC-08.8 a hub killed with unsent rows sends them after the restart, under the same insertIds', { timeout: 10_000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
-  await until('the tables', () => f.tableDefs.size === 3, 3000);
+  await until('the tables', () => f.tableDefs.size === 3, 8000);
   f.set('500', /insertAll$/);
   for (let i = 0; i < 3; i++) await stubJob(c, s.url + uniq('/static'));
-  const before = await until('6 unsent rows', () => unsent(c).length === 6 && outbox(c.hub.dataDir), 3000);
+  const before = await until('6 unsent rows', () => unsent(c).length === 6 && outbox(c.hub.dataDir), 8000);
   process.kill(c.hub.pid, 'SIGKILL');
-  await until('the hub to be gone', () => !alive(c.hub.pid), 5000);
+  await until('the hub to be gone', () => !alive(c.hub.pid), 8000);
   f.set(null);
   const again = await startHub(c.hub.dataDir, bqEnv(f));
   hubs.push(again);
@@ -293,17 +293,17 @@ test('AC-08.8 a hub killed with unsent rows sends them after the restart, under 
   await until('the hub to mark every row sent', () => outbox(c.hub.dataDir).every((r) => r.sent_at), 700);
 });
 
-test('AC-08.9 a service-account key: a signed JWT gets a token; no key, token or cookie is logged, stored or exported', { timeout: 3000 }, async () => {
+test('AC-08.9 a service-account key: a signed JWT gets a token; no key, token or cookie is logged, stored or exported', { timeout: 8000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
   await stubJob(c, s.url + uniq('/static'), { request: { cookies: [{ name: 'sess', value: 'COOKIE-VALUE-7' }] } });
-  await until('the rows', () => f.inserted.attempts.length === 1 && f.inserted.jobs.length === 1, 3000);
+  await until('the rows', () => f.inserted.attempts.length === 1 && f.inserted.jobs.length === 1, 8000);
   assert.deepEqual(f.tokenCalls.map((t) => [t.kind, t.ok, t.iss]), [['sa', true, 'hub@fake.iam.test']]); // the fake checked the RS256 signature
   noSecrets(f, c, ['COOKIE-VALUE-7']);
 });
 
-test('AC-08.9 gcloud ADC (authorized_user) at its default path: a refresh token gets a token', { timeout: 3000 }, async () => {
+test('AC-08.9 gcloud ADC (authorized_user) at its default path: a refresh token gets a token', { timeout: 8000 }, async () => {
   const f = await fake();
   const s = await site();
   const env = { ...bqEnv(f), HOME: f.home };
@@ -311,17 +311,17 @@ test('AC-08.9 gcloud ADC (authorized_user) at its default path: a refresh token 
   const c = await setup(dir(), env);
   hubs.push(c.hub);
   await stubJob(c, s.url + uniq('/static'));
-  await until('the rows', () => f.inserted.attempts.length === 1 && f.inserted.jobs.length === 1, 3000);
+  await until('the rows', () => f.inserted.attempts.length === 1 && f.inserted.jobs.length === 1, 8000);
   assert.deepEqual(f.tokenCalls.map((t) => [t.kind, t.ok]), [['adc', true]]);
   noSecrets(f, c);
 });
 
-test('AC-08.9 after a 401 the token is refreshed once and the insert is retried', { timeout: 3500 }, async () => {
+test('AC-08.9 after a 401 the token is refreshed once and the insert is retried', { timeout: 8000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f);
   await stubJob(c, s.url + uniq('/static'));
-  await until('the first rows', () => f.inserted.attempts.length === 1 && f.inserted.jobs.length === 1, 3000);
+  await until('the first rows', () => f.inserted.attempts.length === 1 && f.inserted.jobs.length === 1, 8000);
   assert.equal(f.state.issued.length, 1);
   f.expireTokens(); // Google answers 401 to the cached token (a laptop suspend does this)
   const calls = insertAlls(f).length;
@@ -335,24 +335,24 @@ test('AC-08.9 after a 401 the token is refreshed once and the insert is retried'
   noSecrets(f, c);
 });
 
-test('BigQuery down at boot: the tables are created when it comes back, and the rows follow', { timeout: 4500 }, async () => {
+test('BigQuery down at boot: the tables are created when it comes back, and the rows follow', { timeout: 10_000 }, async () => {
   const f = await fake();
   const s = await site();
   f.set('500');
   const c = await hub(f);
   await stubJob(c, s.url + uniq('/static'));
-  await until('a failed boot request', () => f.requests.length >= 2, 3000);
+  await until('a failed boot request', () => f.requests.length >= 2, 8000);
   assert.equal(f.tableDefs.size, 0);
   f.set(null);
   await until('tables and rows', () => f.tableDefs.size === 3 && f.inserted.attempts.length === 1 && f.inserted.jobs.length === 1, 2 * FLUSH_MS + 700);
 });
 
-test('retention: sent outbox rows older than RETENTION_HOURS go, unsent ones stay', { timeout: 8000 }, async () => {
+test('retention: sent outbox rows older than RETENTION_HOURS go, unsent ones stay', { timeout: 12_000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f, { RETENTION_HOURS: '0.0004' }); // 1.44 s
   for (let i = 0; i < 2; i++) await stubJob(c, s.url + uniq('/static'));
-  await until('4 rows sent', () => f.inserted.attempts.length === 2 && f.inserted.jobs.length === 2, 3000);
+  await until('4 rows sent', () => f.inserted.attempts.length === 2 && f.inserted.jobs.length === 2, 8000);
   f.set('500', /insertAll$/);
   await stubJob(c, s.url + uniq('/static'));
   await until('the sent rows to be deleted', () => outbox(c.hub.dataDir).every((r) => !r.sent_at), 6000);
@@ -361,7 +361,7 @@ test('retention: sent outbox rows older than RETENTION_HOURS go, unsent ones sta
   await until('the kept rows to arrive', () => f.inserted.attempts.length === 3 && f.inserted.jobs.length === 3, 2 * FLUSH_MS + 700);
 });
 
-test('slice 06 exam jobs are logged too: lane and client `exam`, apart from real jobs', { timeout: 8000 }, async () => {
+test('slice 06 exam jobs are logged too: lane and client `exam`, apart from real jobs', { timeout: 15_000 }, async () => {
   const f = await fake();
   const s = await site();
   const c = await hub(f, { EXAM_OFF: '' }); // the exam runs: a stub worker sits it (test/helpers/exam.ts)

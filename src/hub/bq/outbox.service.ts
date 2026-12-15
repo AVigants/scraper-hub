@@ -115,6 +115,7 @@ export class Outbox implements OnModuleInit, OnModuleDestroy {
   private async run(cfg: Bq) {
     try {
       if (!this.ready) (await ensureTables(cfg, this.stop.signal), (this.ready = true));
+      // shortcut: a request-level error on one table (HTTP error, timeout) ends this flush, so the tables after it wait too; send each table on its own if one table ever fails alone.
       for (const tbl of TBLS) await this.send(cfg, tbl);
       this.lastError = '';
     } catch (e) {
