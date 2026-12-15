@@ -1,6 +1,6 @@
 # Status
 
-▶ 2026-12-15: machine lost power ~00:54, all agents died. 07 back to its dev (gate red: spawnguard tests vs new launch(), crashpad AC-02.12). 08 REPEAT=3 re-run by the lead on bdc5264.
+▶ 2026-12-15: after the power loss and a 26 min suspend (run.sh now blocks suspend). 08 in QA; 07 dev on crashpad.
 
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
 
@@ -18,7 +18,7 @@
 | 05b | Host stability (GPU off, AC-03.4) | worker + tests | 05 | merged | 1 | QA r1 pass, tag slice-05b |
 | 06 | Exam, labels, enrollment | hub + worker | 05 | merged | 1 | QA r1 pass, tag slice-06 |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | dev r1 | 1 | c9612d8 gate red (lead run): test/qa/02 spawnguard x6, crashpad AC-02.12; dev fixing; LIVE skipped |
-| 08 | BigQuery logger | ops | 05 | dev r1 | 1 | bdc5264 (rebased on main by the lead); lead runs REPEAT=3 |
+| 08 | BigQuery logger | ops | 05 | qa r1 | 1 | lead REPEAT=3 green bdc5264 (313 + 27 + 2); LIVE skipped |
 | 09 | MCP + Swagger | hub | 06 | todo | | |
 | 10 | Chaos + 24 h soak | all | 07, 08, 09 | todo | | LIVE soak needs Arthur |
 
