@@ -30,14 +30,16 @@ the same zod contract.
 MCP resources and prompts, OAuth.
 
 ## Acceptance criteria
+Every wait has a deadline (board/README.md "Time limits"): a test waits at most the time named here and fails at once
+when a hub, worker or stdio process it depends on has exited.
 - **AC-09.1** Over Streamable HTTP with a client key: initialize, then `tools/list` shows the 8 tools with input
   schemas that carry the contract's defaults and limits. No key or a worker key → 401.
-- **AC-09.2** `scrape` on a fixture page with a script → `status: done` and `result.data`; a throwing script →
+- **AC-09.2** `scrape` on a fixture page with a script → `status: done` and `result.data` within 10 s; a throwing script →
   `isError: true` with `outcome: script_error`.
-- **AC-09.3** `submit_batch` (50 specs, 2 invalid) → tickets and rejected; `get_batch` pages through the results;
+- **AC-09.3** `submit_batch` (50 specs, 2 invalid) → tickets and rejected; `get_batch` pages through the results (all 48 done within 30 s);
   `cancel` on the batch cancels the queued rest; past the priority cap → `isError: true` with `priority_full`.
-- **AC-09.4** Stdio: an MCP SDK client spawning `npm run mcp` gets the same 8 tools and can scrape; with the hub
-  down, tool calls return a clear error and the stdio process stays up.
+- **AC-09.4** Stdio: an MCP SDK client spawning `npm run mcp` gets the same 8 tools within 10 s of spawn and can scrape (done within 10 s); with the hub
+  down, tool calls return a clear error within 5 s and the stdio process stays up.
 - **AC-09.5** A 1 MB page with `return: ["html"]` → MCP gives 200000 bytes and `html_truncated: true`; the HTTP API
   gives the full page.
 - **AC-09.6** The OpenAPI document is valid OpenAPI 3 (QA checks with any validator through npx) and lists every

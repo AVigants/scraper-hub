@@ -19,7 +19,7 @@
 | 06 | Exam, labels, enrollment | hub + worker | 05 | merged | 1 | QA r1 pass, tag slice-06 |
 | 07 | Proxy exits, browser pool, contexts | worker | 06 | dev r1 | 1 | c9612d8 gate red (lead run): test/qa/02 spawnguard x6, crashpad AC-02.12; dev fixing; LIVE skipped |
 | 08 | BigQuery logger | ops | 05 | qa r1 | 1 | lead REPEAT=3 green bdc5264 (313 + 27 + 2); LIVE skipped |
-| 09 | MCP + Swagger | hub | 06 | todo | | |
+| 09 | MCP + Swagger | hub | 06 | dev r1 | 1 | |
 | 10 | Chaos + 24 h soak | all | 07, 08, 09 | todo | | LIVE soak needs Arthur |
 
 Parallel windows: after 01 → 02 ∥ 03; after 03 → 04 (while 02 may still run); after 05 → 06 ∥ 08; after 06 → 07 ∥ 09.
