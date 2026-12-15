@@ -11,13 +11,14 @@ import { ExamService } from './exam.service.js';
 import { Exits } from './exits.service.js';
 import { FleetController, HostsController } from './fleet.controller.js';
 import { HealthController } from './health.controller.js';
+import { McpController } from './mcp.controller.js';
 import { JobsService } from './jobs.service.js';
 import { Pacing } from './pacing.service.js';
 import { Queues } from './queues.service.js';
 import { WorkersService } from './workers.service.js';
 
 @Module({
-  controllers: [HealthController, JobsController, BatchesController, WorkerController, FleetController, HostsController, ExamController],
+  controllers: [HealthController, JobsController, BatchesController, WorkerController, FleetController, HostsController, ExamController, McpController],
   providers: [Db, ClientsService, WorkersService, Queues, Executions, Pacing, Exits, ExamService, JobsService, DispatchService, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 export class AppModule {}

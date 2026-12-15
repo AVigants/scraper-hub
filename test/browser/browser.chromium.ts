@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { sleep } from '../helpers/api.js';
 import './pool.cases.js';
 import './exam.cases.js'; // slice 06: real browser workers sitting the exam (one process with the other Chromium cases)
+import './mcp.cases.js'; // slice 09: MCP scrape with a script
 import { makeStack } from '../helpers/stack.js';
 import { JS_MARKER, MARKER } from '../fixtures/site.js';
 

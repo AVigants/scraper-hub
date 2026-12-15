@@ -1,5 +1,4 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Put } from '@nestjs/common';
-import { ApiBearerAuth } from '@nestjs/swagger';
 import { HostRule, site } from '../contract/index.js';
 import { Db } from './db.js';
 import { Exits } from './exits.service.js';
@@ -15,7 +14,6 @@ const siteParam = (raw: string) => {
   }
 };
 
-@ApiBearerAuth()
 @Controller('v1/fleet')
 export class FleetController {
   constructor(
@@ -45,7 +43,6 @@ export class FleetController {
   }
 }
 
-@ApiBearerAuth()
 @Controller('v1/hosts')
 export class HostsController {
   constructor(private readonly pacing: Pacing) {}

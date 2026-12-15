@@ -366,8 +366,9 @@ Client key (`Authorization: Bearer …`):
 | `DELETE /v1/batches/:id` | cancel what is still queued → `{ id, cancelled, counts }`; running jobs finish normally |
 | `GET` / `PUT` / `DELETE /v1/hosts/:site` | host rules (DELETE = back to the defaults) |
 | `GET /v1/fleet` | workers, labels, exits, queue depth (JSON, not a dashboard) |
-| `POST /mcp` | the same as MCP tools |
-| `GET /docs` | Swagger |
+| `POST /mcp` | MCP over Streamable HTTP (stateless), client key; 401 for no key or a worker key. 8 tools: `scrape` (waits ≤ 90 s), `submit_batch`, `get_job`, `get_batch`, `cancel` (a job or a batch), `fleet`, `get_host_rule`, `set_host_rule`. Inputs are the contract's zod schemas. A job that ends `failed` / `cancelled`, a 4xx/5xx from the hub (e.g. `priority_full`) or an unreachable hub is a tool result with `isError: true` and the JSON, never a protocol error; so is a `submit_batch` with a `priority_full` rejection (the batch exists anyway). `html` is cut at `MCP_MAX_HTML_BYTES` (200000) with `result.html_truncated: true`; REST never cuts. |
+| `npm run mcp` | the same tools over stdio (`HUB_URL`, `CLIENT_KEY`): a thin HTTP client of a running hub, never an in-process hub |
+| `GET /docs`, `/docs-json` | Swagger / OpenAPI 3.1 built from the contract's zod schemas (`src/hub/openapi.ts` holds the per-route table); security schemes `clientKey`, `workerKey`, `enrollToken`; tags `client`, `worker`, `ops`; `info.version` = `CONTRACT_VERSION` = `/v1/health` version |
 
 Worker key: `POST /v1/worker/enroll` (token instead of a key), `/v1/worker/claim`, `/v1/worker/lease` (→ `{ renewed }`),
 `/v1/worker/result` (→ `{ applied }`). Open: `GET /v1/health`. A client key on a worker route, or a worker key on a client route, is a 403
@@ -408,7 +409,8 @@ queues, pacing state, in-flight counts, held claims; running jobs whose lease ex
 ```
 src/contract/   zod: job, result, worker messages; identity(); site()
 src/hub/        main.ts, app.ts, db.ts, jobs/, dispatch/ (claim, lanes, pacing, ledger),
-                workers/ (enroll, exam, fixtures), cache/, hosts/, bq/, mcp/
+                workers/ (enroll, exam, fixtures), cache/, hosts/, bq/, mcp.controller.ts, openapi.ts
+src/mcp/        tools.ts (the 8 tools, shared), stdio.ts (npm run mcp)
 src/worker/     main.ts, loop.ts, browsers.ts, browser-engine.ts, http-engine.ts, exits.ts   (the SSRF guard lives in src/contract/ssrf.ts, shared)
 test/           unit, e2e (hub + real worker vs a local fixture site), chaos, soak
 docker/         worker image + run.sh (ported from the alpha)

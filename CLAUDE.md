@@ -37,6 +37,11 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
 - `npm run hub` (127.0.0.1:3060; env `PORT`, `BIND`, `DATA_DIR`, defaults in `.env.example`; env beats `.env`),
   `npm run worker` (env `HUB_URL`, `WORKER_KEY` or `ENROLL_TOKEN` + `DATA_DIR` (saves its key in `DATA_DIR/worker-key`), `WORKER_NAME`, `WORKER_VERSION`, `SLOTS`, `POLL_MS`; browser jobs: `CHROME_PATH`, `BROWSER_IDLE_MS`, `CHALLENGE_BUDGET_MS`, `PROTOCOL_TIMEOUT_MS`, `LAUNCH_TIMEOUT_MS`; needs Chromium and Xvfb).
 - `npm run key -- client <name> [--priority-cap n]` (prints the key once) · `key -- worker <name>` · `key -- list` · `key -- revoke <name>` (clients).
+- MCP (slice 09): `POST /mcp` (Streamable HTTP, client key) and `npm run mcp` (stdio, env `HUB_URL` default `http://127.0.0.1:3060`, `CLIENT_KEY`; a thin client of a running hub; `npm run build` first: the script does not run `tsc`, so it starts fast). Add to Claude Code:
+  `claude mcp add --transport http scraperhub http://127.0.0.1:3060/mcp --header "Authorization: Bearer shk_…"` or
+  `claude mcp add scraperhub -e HUB_URL=http://127.0.0.1:3060 -e CLIENT_KEY=shk_… -- node /home/av/Documents/code/scraperhub_v_1/dist/src/mcp/stdio.js`
+  (`npm run mcp` prints npm's own header lines on stdout before the first JSON-RPC line: the SDK client skips them, other clients may not; use `node …/stdio.js` or `npm run -s mcp`).
+  `MCP_MAX_HTML_BYTES` (200000) cuts `result.html` over MCP only.
 - Hub: `GET /v1/health` (open), `GET /v1/whoami`, client routes `POST /v1/jobs[?wait=s]` (one job or `{ jobs: [...] }` ≤ 1000), `GET /v1/jobs/:id[?wait=s]`,
   `DELETE /v1/jobs/:id`, `GET` / `DELETE /v1/batches/:id` (Bearer client key),
   worker routes `POST /v1/worker/claim|lease|result` (Bearer worker key; the wrong kind of key → 403), `POST /v1/worker/enroll` (Bearer `ENROLL_TOKEN`; 404 without one), exam pages `GET /exam/:token/:test` (open, only while that exam runs), Swagger `/docs`, OpenAPI JSON `/docs-json`.
@@ -44,7 +49,7 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
 ## Layout
 
 ```
-src/contract/   job.ts (JobSpec zod, outcomes), messages.ts (claim / lease / result), site.ts (site(): registrable domain), ssrf.ts (validateUrl, shared by hub and worker),
+src/contract/   job.ts (JobSpec zod, outcomes), api.ts (response schemas: job view, batch, fleet … for OpenAPI and docs), messages.ts (claim / lease / result), site.ts (site(): registrable domain), ssrf.ts (validateUrl, shared by hub and worker),
                 identity.ts (identity(): sha256 of the output-changing fields), ulid.ts, index.ts (CONTRACT_VERSION + re-exports)
 src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), db.ts (node:sqlite, WAL, schema in code),
                 clients.service.ts / workers.service.ts (sha256 key stores, keys.ts), auth.ts (global guard, @Public(), @WorkerOnly(),
@@ -54,7 +59,8 @@ src/hub/        main.ts (listen), app.ts (createApp), config.ts (env defaults), 
                 dispatch.service.ts (claim with long-poll + exit choice + gap wake-up timer, lease, idempotent result + retries, sweeper: expired leases + deadlines),
                 exam.service.ts (the exam: tests, pages, grading, triggers; labels come from it), exam.controller.ts (GET /exam/:token/:test),
                 exits.service.ts (exits workers report, online workers, `verdict()`: is an exit left for a site), pacing.service.ts (ledger / bench, host rules, gap + in-flight per (exit IP, site)),
-                fleet.controller.ts (GET /v1/fleet, /v1/hosts/:site), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
+                fleet.controller.ts (GET /v1/fleet, /v1/hosts/:site), mcp.controller.ts (POST /mcp: 401 for no key / a worker key; tools call this hub over loopback with the caller's key), openapi.ts (Swagger: Nest finds the routes, a table of zod schemas per route fills tags / security / bodies / responses; a route missing from it throws), site in contract/site.ts, extras.ts (gz files under DATA_DIR/extras), key-cli.ts
+src/mcp/        tools.ts (the 8 MCP tools over the hub's client API: `hubApi(base, key)`; the `/mcp` route and stdio both use it), stdio.ts (`npm run mcp`, stdout = JSON-RPC only, logs to stderr)
 src/worker/     main.ts (env, start, SIGTERM closes browsers), loop.ts (claim → run → post result with retries, lease renewal), exits.ts (the exit list, public-IP echo checks), http-engine.ts (fetch, classification),
                 browsers.ts (puppeteer-real-browser pool by (exit, headless), own Xvfb, idle close, kill by PID), browser-engine.ts (the browser job pipeline)
 test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process hub / worker on port 0 + temp DATA_DIR),
@@ -99,6 +105,8 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
   `test/helpers/exam.ts` (`passExam`, `sitExam`). A browser job (headless false by default) needs `headful`: stubs claiming it send `['browser', 'headful']`. Jobs nobody can run fail `no_capable_worker`
   at submit once some worker is online and none holds the labels; a test that needs such a job to stay queued first makes a worker that holds the label and is busy (a claim with `free: 0`).
   A running exam's pages exist only until it is graded. The exam's jobs go out in one claim beyond `free`, skip pacing and the ledger, and carry `exam_origin` (the worker's SSRF guard lets that host through for that job).
+- MCP / OpenAPI (slice 09): a new route needs an entry in `OPS` in `src/hub/openapi.ts` (the docs endpoint throws without one; `test/openapi.test.ts` lists the routes). Stdout is the stdio channel: never `console.log` in `src/mcp/`. `submit_batch` takes
+  `z.union([JobSpec, z.unknown()])` items so an invalid spec comes back in `rejected` instead of failing the call. MCP SDK clients in tests: `test/helpers/mcp.ts`.
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

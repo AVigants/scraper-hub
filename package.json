@@ -12,9 +12,11 @@
     "gate": "bash scripts/gate.sh",
     "hub": "tsc && node --env-file-if-exists=.env dist/src/hub/main.js",
     "worker": "tsc && node --env-file-if-exists=.env dist/src/worker/main.js",
-    "key": "tsc && node --env-file-if-exists=.env dist/src/hub/key-cli.js"
+    "key": "tsc && node --env-file-if-exists=.env dist/src/hub/key-cli.js",
+    "mcp": "node dist/src/mcp/stdio.js"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@nestjs/common": "^12.6.3",
     "@nestjs/core": "^12.6.3",
     "@nestjs/platform-express": "^12.6.3",

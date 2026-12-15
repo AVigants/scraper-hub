@@ -1,5 +1,4 @@
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, NotFoundException, Param, Post, Query, Req, Res, UnauthorizedException } from '@nestjs/common';
-import { ApiBearerAuth } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { ClaimRequest, EnrollRequest, LeaseRequest, WorkerResult } from '../contract/index.js';
 import { CurrentClient, CurrentWorker, Public, WorkerOnly } from './auth.js';
@@ -19,7 +18,6 @@ export function waitMs(raw: unknown): number | undefined {
   return Math.min(s, MAX_WAIT_S) * 1000;
 }
 
-@ApiBearerAuth()
 @Controller('v1/jobs')
 export class JobsController {
   constructor(private readonly jobs: JobsService) {}
@@ -64,7 +62,6 @@ export class JobsController {
   }
 }
 
-@ApiBearerAuth()
 @Controller('v1/batches')
 export class BatchesController {
   constructor(private readonly jobs: JobsService) {}
@@ -80,7 +77,6 @@ export class BatchesController {
   }
 }
 
-@ApiBearerAuth()
 @WorkerOnly()
 @Controller('v1/worker')
 export class WorkerController {

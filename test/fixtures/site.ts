@@ -77,7 +77,8 @@ export async function startSite(host = '127.0.0.1'): Promise<Site> {
     if (p === '/echo') return res.writeHead(200, { 'content-type': 'application/json', 'set-cookie': 'seen=1; Path=/', 'x-fixture': 'yes' }).end(JSON.stringify(req.headers));
     if (p === '/big') {
       const line = `<p>${'abcdefghij'.repeat(10)}</p>\n`; // 107 bytes per line
-      const body = (`<html><body><h1>${MARKER}</h1>\n` + line.repeat(Math.ceil(BIG_BYTES / line.length))).slice(0, BIG_BYTES);
+      const bytes = Number(u.searchParams.get('bytes') ?? BIG_BYTES);
+      const body = (`<html><body><h1>${MARKER}</h1>\n` + line.repeat(Math.ceil(bytes / line.length))).slice(0, bytes);
       return html(res, body);
     }
     html(res, 'not found', 404);

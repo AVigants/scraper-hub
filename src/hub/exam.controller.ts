@@ -1,9 +1,11 @@
 import { Controller, Get, NotFoundException, Param, Query, Req, Res } from '@nestjs/common';
+import { ApiExcludeController } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { Public } from './auth.js';
 import { ExamService } from './exam.service.js';
 
 // The exam's pages. No key: exam jobs fetch them like any other site, but only while their exam runs (an old token is a 404, so an old answer can't be replayed).
+@ApiExcludeController()
 @Controller('exam')
 @Public()
 export class ExamController {
