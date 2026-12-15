@@ -1,10 +1,28 @@
 # Status
 
-▶ 2026-12-15: 08 merged. 09 in QA; 07 dev on crashpad. 10 after 07 + 09.
+## ▶ Resume here (checkpoint 2026-12-15 08:30)
+
+Merged on `main` (tags `slice-00` … `slice-08`): 00, 01, 02, 03, 03b, 04, 05, 05b, 06, 08. Main gate: `REPEAT=2` green,
+331 + 27 Chromium + 2 bench. Left: 07, 09 (both built, in QA), then 10, then one LIVE pass.
+
+To continue (lead = Arthur's interactive Opus session, `board/README.md` → Lead playbook):
+1. **Slice 07** (branch `slice/07-proxy-exits`, 9a488af): dev r1 done, own gate green. QA r1 was in progress and is not
+   pushed (it lives in a local worktree). Start a fresh QA r1 on 9a488af; brief: STATUS row 07 + the notes below.
+2. **Slice 09** (branch `slice/09-mcp-swagger`, efb5d14): dev r1 done, own gate green. QA r1 was in progress; its
+   partial tests are in `board/qa/tests/09/` (unreviewed). Start a fresh QA r1 on efb5d14 (it may reuse or replace them).
+3. Merge each on PASS (rebase on main, `git range-diff`, `--ff-only`, copy `board/qa/tests/NN/` → `test/qa/NN/`,
+   `REPEAT=2 bash scripts/gate.sh` on main, tag, diary line). Both branches predate slice 08 on main: expect a rebase.
+4. **Slice 10** (chaos + 24 h soak) once 07 and 09 are merged: add deadlines to its ACs first.
+5. LIVE pass (07 Mullvad, 08 BigQuery `a-v-dev.scraperhub`, 10 soak) only on Arthur's go, after 10.
+
+Open decision for Arthur: a worker always has a `direct` exit (the exam runs there) even when its exits file lacks it,
+so `proxy: "any"` can go out on the home IP. Default kept: as is. Alternative: `any` = only the file's exits.
+
+Notes: run every gate as is (run.sh blocks suspend); `gate.sh` gives up after 15 min waiting for the lock (retry);
+devs/QA sometimes stall after their report: check the branch before re-spawning. Usage limits stop agents: resume
+them with SendMessage after the reset.
 
 ⏭ LIVE runs (07, 08, 10) are deferred to the very end (Arthur, 2026-12-14): slices merge with their LIVE ACs skipped; one LIVE pass after slice 10, on Arthur's go.
-
-▶ Resumed 2026-12-13 evening. 03b merged; 02 and 04 resume on top of it.
 
 | # | Slice | Track | Depends on | Status | Round | Notes |
 |---|---|---|---|---|---|---|

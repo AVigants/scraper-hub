@@ -45,7 +45,7 @@ Enforced by config, not just asked:
   uncommitted. After 8 refusals it may stop and the lead decides. A final message starting with `BLOCKED:` always
   lets it stop. Every check is logged to `.claude/state/gate.log`.
 - `.claude/settings.json` denies ssh, scp, sftp, rsync, sshpass, tailscale, git push, podman/docker push, pkill,
-  killall. The repo has no remote.
+  killall. Only Arthur pushes (github.com/AVigants/scraper-hub).
 - Board files live in the main checkout, `/home/av/Documents/code/scraperhub_v_1/board/`, whichever worktree an
   agent runs in.
 - `.claude/hooks/test.sh` checks both hooks.

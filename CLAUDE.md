@@ -18,7 +18,7 @@ The alpha (`../scraperhub`, `../scraperhub-worker`, live on the Pi) stays untouc
   `board/README.md`. Specs: `board/slices/`. Progress: `board/STATUS.md`.
 - The board lives in the main checkout, `/home/av/Documents/code/scraperhub_v_1/board/`, also when you work in a worktree.
 - One slice per dev. Devs commit only to their `slice/NN-name` branch; only the lead merges to `main`. Nothing is
-  pushed (there is no remote).
+  pushed by agents; Arthur pushes to github.com/AVigants/scraper-hub himself.
 - Tests: port 0 (never 3060: Arthur's hub may run there), a temp `DATA_DIR`, local fixture sites. Real sites only in
   `LIVE=1` tests, run only on Arthur's go.
 - Stop processes by PID (`pkill` and `killall` are denied). Leave no Chromium or Xvfb behind.

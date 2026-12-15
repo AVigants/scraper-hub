@@ -105,3 +105,22 @@ test('stdio: no CLIENT_KEY -> exits non-zero with a message on stderr, stdout em
   assert.equal(r2.isError, true);
   assert.ok([401, 403].includes(text(r2).http_status ?? text(r2).statusCode), r2.content[0].text);
 });
+
+test('stdio stdout carries only JSON-RPC lines (raw read: the SDK client would skip noise); logs go to stderr', { timeout: 30_000 }, async (t) => {
+  const child = spawn(process.execPath, [STDIO], { env: envFor({ HUB_URL: 'http://127.0.0.1:1', CLIENT_KEY: 'shk_x' }), stdio: ['pipe', 'pipe', 'pipe'] });
+  t.after(() => child.kill('SIGKILL'));
+  let out = '', err = '';
+  child.stdout.on('data', (d) => (out += d)); child.stderr.on('data', (d) => (err += d));
+  const send = (m) => child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\n');
+  send({ id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'qa', version: '1' } } });
+  send({ method: 'notifications/initialized' });
+  send({ id: 2, method: 'tools/call', params: { name: 'fleet', arguments: {} } });
+  send({ id: 3, method: 'tools/call', params: { name: 'scrape', arguments: { url: 'http://127.0.0.2:1/' } } });
+  const end = Date.now() + 8000;
+  while (Date.now() < end && out.split('\n').filter(Boolean).length < 3) await sleep(50);
+  const lines = out.split('\n').filter(Boolean);
+  assert.equal(lines.length, 3, 'three replies: ' + out.slice(0, 300));
+  for (const l of lines) assert.equal(JSON.parse(l).jsonrpc, '2.0', 'not JSON-RPC: ' + l.slice(0, 100));
+  assert.match(err, /stdio ready/);
+  assert.equal(child.exitCode, null, 'still up');
+});
