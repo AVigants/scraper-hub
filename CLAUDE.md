@@ -103,6 +103,7 @@ test/           *.test.ts (compiled to dist/test), helpers/hub.ts (child-process
   (a proxy exit whose echo fails is down, so a closed-port echo is only for direct-only workers). Chromium never proxies loopback unless `--proxy-bypass-list=<-loopback>` (the launch adds it),
   and can't authenticate SOCKS5. `proxy:<pool>` labels are derived from live exits (never stored, never declared). A job's `proxy` is the queue's `via:` label (not a worker label). Browser jobs
   run in one context per (UA, cookie set): fixture `/cf?key=` is a Cloudflare-style check that sets `cf_clearance`. Fleet shows `down: true` only on a down exit (QA tests assert the exit's key set).
+- Crashpad handlers (`chrome_crashpad_handler`) daemonize and carry no profile path in their command line: the worker launches Chromium with `SHUB_PROFILE=<profile>` in its env and `killProfile` / `profilePids` also match a handler by that variable. A test that counts handlers must filter by the worker's `TMPDIR` in `/proc/<pid>/environ` (other test files' Chromium runs at the same time).
 - Tests that assert routing pin the job (one worker, one job); fixture `/slow?key=` is slow only on its first hit.
 
 ## Diary

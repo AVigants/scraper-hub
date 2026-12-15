@@ -314,7 +314,7 @@ Built (slice 07, proxy exits):
   so `open(site, via)` only offers exits that are up and in the pool (`direct` = pool `direct`; country matched case-insensitively). Among the open exits the least recently used one gets the job (`any` and a pool rotate).
   `proxy:<pool>` is earned, not declared: it is derived from the exits a worker reports, one per pool that has a live exit (the IP echo answered through it), shown in the fleet's labels. A job whose pool
   has no live exit anywhere fails `no_capable_worker` at submit; one already queued waits for the pool to come back or its deadline (shortcut).
-- Test knobs: `EXITS_FILE`, `MAX_BROWSERS`, `EXIT_CHECK_MS`; `crash-dumps-dir` is inside the browser's profile (the crashpad handlers die with the profile's process tree).
+- Test knobs: `EXITS_FILE`, `MAX_BROWSERS`, `EXIT_CHECK_MS`; Chromium is launched with `SHUB_PROFILE=<profile>` in its environment: crashpad handlers daemonize and name only `~/.config/chromium` on their command line, so `killProfile` finds them by that variable (`--crash-dumps-dir`, `--disable-breakpad` change nothing).
 
 ## Exam, labels, enrollment
 

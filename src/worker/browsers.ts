@@ -126,7 +126,7 @@ function processAlive(pid: number) {
   return !!stat && stat.slice(stat.lastIndexOf(')') + 2)[0] !== 'Z';
 }
 
-// Every live (non-zombie) process of a browser: the ones with its profile dir anywhere in their command line (crashpad: --database=), plus all their descendants (GPU, utility and
+// Every live (non-zombie) process of a browser: the ones with its profile dir anywhere in their command line (crashpad handlers: SHUB_PROFILE in their environment), plus all their descendants (GPU, utility and
 // renderer helpers, which do not all carry it). Chromium's children may be spawned while we look, so callers loop until it is empty.
 function profilePids(profile: string): number[] {
   const parent = new Map<number, number>();
@@ -138,7 +138,8 @@ function profilePids(profile: string): number[] {
       const [state, ppid] = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
       if (state === 'Z') continue; // dead, waiting for its parent to reap it
       parent.set(Number(name), Number(ppid));
-      if (readFileSync(`/proc/${name}/cmdline`, 'utf8').includes(profile)) roots.push(Number(name));
+      const cmdline = readFileSync(`/proc/${name}/cmdline`, 'utf8');
+      if (cmdline.includes(profile) || (cmdline.includes('crashpad_handler') && readFileSync(`/proc/${name}/environ`, 'utf8').includes(`SHUB_PROFILE=${profile}\0`))) roots.push(Number(name));
     } catch {} // gone already
   }
   const found = new Set(roots);
@@ -188,14 +189,14 @@ async function launch(entry: Entry, headless: boolean): Promise<Launched> {
       ignoreAllFlags: true,
       disableXvfb: true,
       turnstile: true,
-      // The crash dir inside the profile: the crashpad handlers then carry the profile in their command line and die with it (the default dir is ~/.config/chromium, outside the kill).
+      // Crashpad handlers daemonize (re-parented to init) and take `--database=~/.config/chromium/Crash Reports`: nothing in their command line names the profile (--crash-dumps-dir and --disable-breakpad change nothing), so they carry SHUB_PROFILE in their environment, which profilePids reads.
       // A proxy: Chromium never proxies loopback unless told to (the tests' fixture sites, and any proxy test, are on 127.0.0.x). Chromium can't authenticate SOCKS5: HTTP proxies get page.authenticate.
-      args: [...CHROME_FLAGS, `--crash-dumps-dir=${join(profile, 'Crashpad')}`, ...(entry.route.chromeArg ? [entry.route.chromeArg, '--proxy-bypass-list=<-loopback>'] : []), ...(headless ? ['--headless=new'] : ['--ozone-platform=x11'])],
+      args: [...CHROME_FLAGS, ...(entry.route.chromeArg ? [entry.route.chromeArg, '--proxy-bypass-list=<-loopback>'] : []), ...(headless ? ['--headless=new'] : ['--ozone-platform=x11'])],
       customConfig: {
         chromePath: CHROME_PATH,
         userDataDir: profile,
         handleSIGINT: false,
-        envVars: display ? { ...process.env, DISPLAY: display, WAYLAND_DISPLAY: undefined, XDG_SESSION_TYPE: 'x11' } : process.env, // Fedora's wrapper goes native Wayland when WAYLAND_DISPLAY is set: that would open on the desktop
+        envVars: { ...process.env, SHUB_PROFILE: profile, ...(display && { DISPLAY: display, WAYLAND_DISPLAY: undefined, XDG_SESSION_TYPE: 'x11' }) }, // Fedora's wrapper goes native Wayland when WAYLAND_DISPLAY is set: that would open on the desktop
       },
       connectOption: { defaultViewport: null, protocolTimeout: PROTOCOL_TIMEOUT_MS },
     });
